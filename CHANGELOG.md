@@ -2,6 +2,27 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.9.0-alpha.2] – 2026-11-28
+
+### Neu (Rust): Nachladebetrieb live und Laufzeiterfassung
+- **Live-Ansicht im Nachladebetrieb** (Seite Übertragen):
+  - Das ganze Programm mit dem zuletzt von der CNC angeforderten Satz (gelb); bereits gelieferte Sätze sind grün.
+  - Daneben die Werkzeugbahn, auf der der gelieferte Teil grün nachgezeichnet wird.
+  - Deutlich gekennzeichnet als Übertragungsstand, nicht als Maschinenposition: Die CNC puffert einige Sätze.
+- **Laufzeit:**
+  - Während des Laufs: „Läuft seit“, „Voraussichtlich gesamt“, „Voraussichtlich noch“ mit Uhrzeit des Endes.
+  - Am Ende: „Tatsächliche Laufzeit“, die vorherige Schätzung und die Abweichung in Prozent.
+  - Angezeigt wird außerdem die Laufzeit des letzten Laufs desselben Programms.
+- **Schätzung:**
+  - Im Nachladebetrieb aus der Simulation des Programms (Vorschübe, Eilgang-Annahme).
+  - Beim normalen Senden aus Baudrate und Datenmenge.
+- **Lernende Korrektur:**
+  - Jeder Lauf wird in `runtime_history.json` gespeichert.
+  - Die nächste Schätzung wird mit dem Median aus tatsächlicher und geschätzter Zeit der letzten 20 vollständigen Läufe korrigiert; einzelne Ausreißer verfälschen sie so nicht.
+  - Der Faktor ist auf 0,25 bis 4 begrenzt.
+  - Abgebrochene Läufe zählen nicht. Simulation und Realbetrieb lernen getrennt.
+- Die Laufzeit beginnt, wenn die CNC den ersten Satz anfordert, und endet mit dem letzten gelieferten Satz.
+
 ## [Rust 0.9.0-alpha.1] – 2026-11-28
 
 ### Geändert (Rust): Programm- und Werkzeugverwaltung im Mittelpunkt

@@ -816,6 +816,8 @@ fn transfer_page(app: &mut DeckelApp, ui: &mut Ui) {
             );
         }
     });
+    crate::ui_run::run_box(app, ui);
+    crate::ui_run::live_view(app, ui);
     if let Some(payload) = &program.payload {
         screen_box(
             ui,

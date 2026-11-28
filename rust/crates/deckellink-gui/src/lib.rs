@@ -11,6 +11,7 @@ pub mod applog;
 pub mod help_app;
 pub mod lib_app;
 pub mod logic;
+pub mod run_app;
 pub mod sim_app;
 pub mod smoke;
 pub mod theme;
@@ -18,6 +19,7 @@ pub mod ui;
 pub mod ui_extra;
 pub mod ui_help;
 pub mod ui_lib;
+pub mod ui_run;
 pub mod ui_sim;
 pub mod worker;
 

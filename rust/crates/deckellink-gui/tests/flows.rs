@@ -546,3 +546,43 @@ fn received_program_lands_in_program_management_and_guide_works() {
     h.app.help.query = "test".into();
     assert_eq!(h.app.help.visible_rows(), [0]);
 }
+
+#[test]
+fn drip_feed_runtime_live_view_and_learning() {
+    use deckellink_core::runtime::RunMode;
+    let mut h = Harness::new("runtime");
+    h.act(Action::SelectProfile("dialog11_lsv2_7e1".into()));
+    h.app.config.simulation_scenario = "lsv2_dripfeed".into();
+    h.act(Action::LoadSample);
+    h.act(Action::Navigate(Page::Transfer));
+    for round in 0..2 {
+        h.act(Action::RequestSend { drip_feed: true });
+        h.frame();
+        h.act(Action::ConfirmSend { suppress_safety_notice: false });
+        let run = h.app.run.clone().expect("run tracked");
+        assert_eq!(run.mode, RunMode::DripFeed);
+        // the simulation of the program gives the estimate and the live view
+        let start = Instant::now();
+        while h.app.run.as_ref().is_some_and(|r| r.raw_estimate.is_none()) && h.app.busy() {
+            assert!(start.elapsed() < Duration::from_secs(30));
+            std::thread::sleep(Duration::from_millis(10));
+            h.frame();
+        }
+        h.wait_idle();
+        assert_eq!(h.app.send_state, SendState::Completed, "{:?}", h.app.send_error);
+        let run = h.app.run.clone().unwrap();
+        let finish = run.finished.clone().expect("finished");
+        assert!(finish.completed && finish.actual_s > 0.0);
+        assert!(run.raw_estimate.is_some_and(|e| e > 0.0), "simulation estimate");
+        assert!(h.app.sim.follow_line.is_some(), "live view followed the transfer");
+        // stored for learning (simulation runs only teach the simulation mode)
+        assert_eq!(h.app.runtime_history.records.len(), round + 1);
+        assert_eq!(finish.next_correction.runs, round + 1);
+        if round == 1 {
+            assert!(run.previous.is_some(), "last run of the same program is shown");
+            assert_eq!(run.correction.runs, 1, "second run uses the learned factor");
+        }
+        // run time box and live view draw
+        h.frame();
+    }
+}

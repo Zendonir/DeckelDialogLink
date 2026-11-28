@@ -268,7 +268,7 @@ fn nice_step(raw: f64) -> f64 {
     nice * 10f64.powf(exponent)
 }
 
-fn graphic(app: &mut DeckelApp, ui: &mut Ui, size: Vec2) {
+pub(crate) fn graphic(app: &mut DeckelApp, ui: &mut Ui, size: Vec2) {
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     // interaction: wheel = zoom, drag = pan, right drag (3D) = rotate, double click = fit
     if response.hovered() {

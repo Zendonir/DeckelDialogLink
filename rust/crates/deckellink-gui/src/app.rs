@@ -254,6 +254,10 @@ pub struct DeckelApp {
     pub send_line_map: Vec<usize>,
     pub help: crate::help_app::HelpState,
     pub machine_messages: deckellink_core::machine_messages::MessageTable,
+    /// Run time of the current/last transfer and the learned history.
+    pub run: Option<crate::run_app::RunTracker>,
+    pub runtime_history: deckellink_core::runtime::RuntimeHistory,
+    pub run_clock: deckellink_core::clock::SystemClock,
 }
 
 impl std::fmt::Debug for DeckelApp {
@@ -300,6 +304,9 @@ impl DeckelApp {
             &paths.root.join(deckellink_core::machine_messages::MESSAGES_FILE),
             Some(&paths.backups),
         );
+        let mut runtime_history =
+            deckellink_core::runtime::RuntimeHistory::new(&paths.root.join(deckellink_core::runtime::HISTORY_FILE));
+        runtime_history.load();
         let mut app = Self {
             ctx,
             archive: Vec::new(),
@@ -339,6 +346,9 @@ impl DeckelApp {
             send_line_map: Vec::new(),
             help: crate::help_app::HelpState::default(),
             machine_messages,
+            run: None,
+            runtime_history,
+            run_clock: deckellink_core::clock::SystemClock::default(),
             config,
         };
         app.refresh_archive();
@@ -424,6 +434,7 @@ impl DeckelApp {
             self.handle(action);
         }
         self.poll_task();
+        self.run_update();
         if self.sim.update() {
             self.ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
@@ -491,6 +502,9 @@ impl DeckelApp {
                     self.log.info("Sicherheitshinweis vom Benutzer abgeschaltet");
                 }
                 self.start_send(drip_feed);
+                if self.busy() {
+                    self.start_run_tracking(drip_feed);
+                }
             }
             Action::CloseConfirm | Action::CloseDialog => {
                 if matches!(self.dialog, Some(Dialog::ConfirmSend { .. })) {
@@ -826,6 +840,7 @@ impl DeckelApp {
                     self.param.progress = Some(progress);
                 } else {
                     self.follow_in_simulator(progress.current_line);
+                    self.run_progress(&progress);
                     self.send_progress = Some(progress);
                 }
             }
@@ -863,6 +878,7 @@ impl DeckelApp {
     }
 
     fn send_finished(&mut self, result: SendResult) {
+        self.finish_run_tracking(&result);
         self.send_state = result.state;
         match result.state {
             SendState::Completed => {

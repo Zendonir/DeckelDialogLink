@@ -31,6 +31,7 @@ rust/
     appdata.rs              Datenordner, settings.json und Empfangsarchiv (kompatibel zur Python-Version)
     scenarios.rs            Simulationsszenarien (gleiche IDs und Texte wie Python)
     library.rs              Programmverwaltung (Versionen, Papierkorb; gleiches Ordnerformat wie Python)
+    runtime.rs              Laufzeitverlauf und lernender Korrekturfaktor der Schätzung
     machine_messages.rs     eigene Tabelle der Steuerungsmeldungen (Fehlerhilfe)
     troubleshoot.rs         geführte Störungssuche (Entscheidungsbaum)
     tooldb.rs               Werkzeugtabelle tools.json, Prüfung, Werkzeugdatei aus Vorlage (nicht verifiziert)
@@ -103,6 +104,7 @@ Außerdem enthält die Oberfläche:
 - **Werkzeugtabelle** (`tools.json`, Sicherung vor jedem Speichern) für Simulator und Werkzeugprüfung; Werkzeugdatei nur aus einer selbst eingerichteten Vorlage (Format der DIALOG 11 nicht verifiziert).
 - **Windows-Installer** `installer/deckellink-rust.iss` (siehe `docs/INSTALLATION.md`), Selbsttest `deckellink --smoke-test`.
 
+- **Nachladebetrieb live:** Die Seite Übertragen zeigt das ganze Programm mit dem zuletzt angeforderten Satz und der Werkzeugbahn (Übertragungsstand, nicht Maschinenposition), dazu die Laufzeit (verstrichen, voraussichtlich gesamt/noch, am Ende tatsächlich und Abweichung). Die Schätzung lernt aus jedem vollständigen Lauf (`runtime.rs`, `runtime_history.json`; Median-Faktor, Simulation und Realbetrieb getrennt).
 - **Übertragung mitverfolgen:** Der Simulator zeigt beim Senden des geöffneten Programms den übertragenen Stand (nur Anzeige, nicht die Maschinenposition).
 
 Release: Workflow `.github/workflows/rust-release.yml` (Tag `rust-v<Version>` = Version in `rust/Cargo.toml`) baut Installer, portables ZIP und Prüfsummen und veröffentlicht ein Vorabrelease.
