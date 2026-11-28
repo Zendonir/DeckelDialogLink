@@ -36,6 +36,11 @@ rust/
     troubleshoot.rs         geführte Störungssuche (Entscheidungsbaum)
     tooldb.rs               Werkzeugtabelle tools.json, Prüfung, Werkzeugdatei aus Vorlage (nicht verifiziert)
     toolmodel.rs            Werkzeugarten, SK40-Halter (holders.json, Vorlagen), Profile für die 3D-Ansicht
+    toolusage.rs            Standzeit: Einsatzzeit je Werkzeug aus der Simulation, Nachschliffe (tool_usage.json)
+    cutting.rs              Schnittdaten-Tabelle (cutting_data.json) und Rechner S/F
+    proginfo.rs             Suchfelder, Freigabestatus, Einrichteblatt und Fotos je Programm (library/info, library/files)
+    textdiff.rs             Zeilenvergleich zweier Programmstände (Myers)
+    databackup.rs           Datensicherung des Datenordners als ZIP und Wiederherstellung
     sim/                    DIALOG-11-Simulator: Syntax, Rechenausdrücke, Geometrie, Interpreter,
                             Zyklen G81-G89, Wiedergabe, Menübaum, Befehlsübersicht
   crates/deckellink-cli/    Kommandozeile
@@ -103,6 +108,9 @@ Außerdem enthält die Oberfläche:
   - „Zum Senden laden“ und „Nachladebetrieb“ laden nur auf die Seite Übertragen; gesendet wird erst nach der Bestätigung. Werkzeugdateien bekommen dort einen deutlichen Warnhinweis.
   - „Im Simulator ansehen/bearbeiten“; bearbeitete Programme werden als neue Version gespeichert.
 - **Werkzeugtabelle** (`tools.json`, Sicherung vor jedem Speichern) für Simulator und Werkzeugprüfung; Werkzeugdatei nur aus einer selbst eingerichteten Vorlage (Format der DIALOG 11 nicht verifiziert).
+- **Programmverwaltung:** Suche (auch nach Werkzeug und im Programmtext), Schlagworte, Kunde/Teil/Werkstoff, Freigabestatus je Programmstand, Einrichteblatt mit Fotos, Rüstliste und HTML-Druckansicht, Versionsvergleich nebeneinander.
+- **Standzeit und Schnittdaten:** Einsatzzeit je Werkzeug (aus Simulation und Nachladebetrieb), Grenze mit Warnung, Nachschliff-Verlauf; Schnittdaten-Rechner mit eigener Tabelle (Startwerte ohne Gewähr).
+- **Datensicherung** des ganzen Datenordners als ZIP und Wiederherstellung (Menü Datei); Meldung am Ende von Nachladebetrieb und langen Übertragungen.
 - **Werkzeugverwaltung mit 3D-Ansicht:** Liste, Eingabemaske und drehbare 3D-Darstellung des Werkzeugs im SK40-Halter mit Maßlinien und berechneten Daten (L = A + Auskraglänge, vc, fz). 14 Werkzeugarten; 14 SK40-Haltervorlagen in `holders.json`, frei anpassbar (nur der Steilkegel ist genormt, übrige Maße typische Werte, Darstellung schematisch).
 - **Windows-Installer** `installer/deckellink-rust.iss` (siehe `docs/INSTALLATION.md`), Selbsttest `deckellink --smoke-test`.
 

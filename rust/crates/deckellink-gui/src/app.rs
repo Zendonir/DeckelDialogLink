@@ -103,6 +103,7 @@ pub enum StatusKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Navigate(Page),
+    Backup(crate::backup_app::BackupAction),
     OpenFileDialog,
     LoadFile(PathBuf),
     LoadSample,
@@ -173,13 +174,31 @@ pub enum Action {
 /// Open modal dialog.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Dialog {
-    ConfirmSend { drip_feed: bool, drip_ack: bool, suppress: bool },
+    ConfirmSend {
+        drip_feed: bool,
+        drip_ack: bool,
+        suppress: bool,
+    },
     ParamUnlock,
-    ParamWrite { phrase: String, ack: bool },
+    ParamWrite {
+        phrase: String,
+        ack: bool,
+    },
     RealMode,
     DeleteProfile,
     MarkVerified,
     DeleteLibraryEntry,
+    /// Message at the end of a run (or after a restore).
+    RunFinished {
+        title: String,
+        lines: Vec<String>,
+    },
+    RestoreBackup {
+        path: PathBuf,
+        created_at: String,
+        version: String,
+        files: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -249,6 +268,12 @@ pub struct DeckelApp {
     pub library: deckellink_core::library::ProgramLibrary,
     pub tool_db: deckellink_core::tooldb::ToolDatabase,
     pub holder_table: deckellink_core::toolmodel::HolderTable,
+    pub cutting_table: deckellink_core::cutting::CuttingTable,
+    pub tool_usage: deckellink_core::toolusage::UsageTable,
+    pub info_store: deckellink_core::proginfo::InfoStore,
+    pub prog: crate::prog_app::ProgState,
+    /// Data were restored from a backup: the application must be restarted.
+    pub restored: bool,
     pub lib: crate::lib_app::LibState,
     /// Program being sent and payload line -> original line (simulator follow-up).
     pub sending_path: Option<PathBuf>,
@@ -273,6 +298,7 @@ fn file_name(path: &Path) -> String {
 
 impl DeckelApp {
     pub fn new(ctx: egui::Context, paths: AppPaths) -> Self {
+        egui_extras::install_image_loaders(&ctx);
         let dir_error = paths.ensure().err();
         let (config, config_warnings) = AppConfig::load(&paths.config);
         let mut log = AppLog::new(Some(paths.logs.join(LOG_FILE)), Level::parse(&config.log_level));
@@ -305,6 +331,13 @@ impl DeckelApp {
             &paths.root.join(deckellink_core::toolmodel::HOLDERS_FILE),
             Some(&paths.backups),
         );
+        let info_store = deckellink_core::proginfo::InfoStore::new(&paths.root.join("library"));
+        let cutting_table = deckellink_core::cutting::CuttingTable::new(
+            &paths.root.join(deckellink_core::cutting::CUTTING_FILE),
+            Some(&paths.backups),
+        );
+        let tool_usage =
+            deckellink_core::toolusage::UsageTable::new(&paths.root.join(deckellink_core::toolusage::USAGE_FILE));
         let machine_messages = deckellink_core::machine_messages::MessageTable::new(
             &paths.root.join(deckellink_core::machine_messages::MESSAGES_FILE),
             Some(&paths.backups),
@@ -347,6 +380,11 @@ impl DeckelApp {
             library,
             tool_db,
             holder_table,
+            cutting_table,
+            tool_usage,
+            info_store,
+            prog: crate::prog_app::ProgState { book_qty: 1, ..Default::default() },
+            restored: false,
             lib: crate::lib_app::LibState::default(),
             sending_path: None,
             send_line_map: Vec::new(),
@@ -441,6 +479,7 @@ impl DeckelApp {
         }
         self.poll_task();
         self.run_update();
+        self.poll_booking();
         if self.sim.update() {
             self.ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
@@ -512,7 +551,11 @@ impl DeckelApp {
                     self.start_run_tracking(drip_feed);
                 }
             }
+            Action::Backup(action) => self.handle_backup(action),
             Action::CloseConfirm | Action::CloseDialog => {
+                if self.restored {
+                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
                 if matches!(self.dialog, Some(Dialog::ConfirmSend { .. })) {
                     self.log.info("Übertragung nicht bestätigt");
                     self.message = Some("Übertragung nicht gestartet".into());

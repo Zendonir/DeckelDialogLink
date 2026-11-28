@@ -12,6 +12,7 @@ pub enum ToolsView {
     #[default]
     Tools,
     Holders,
+    Cutting,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -31,6 +32,39 @@ pub enum ToolAction {
     HolderRemove,
     HolderSave,
     HolderReload,
+    /// Record a regrind (or replacement) of the selected tool with the new diameter.
+    Regrind,
+    /// Take S and F from the cutting data calculator.
+    ApplyCutting,
+    CuttingAdd,
+    CuttingRemove(usize),
+    CuttingSave,
+    CuttingReload,
+}
+
+/// Input of the regrind form and the calculator (per selected tool).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ToolExtras {
+    pub regrind_diameter: f64,
+    pub regrind_note: String,
+    pub material: String,
+    pub pitch: f64,
+}
+
+/// Calculator result for a tool with the material chosen in `extras`.
+pub fn cutting_result(
+    tool: &Tool,
+    table: &deckellink_core::cutting::CuttingTable,
+    material: &str,
+    pitch: f64,
+) -> Option<(deckellink_core::cutting::CuttingRow, deckellink_core::cutting::CuttingResult)> {
+    use deckellink_core::cutting::{calculate, Operation};
+    let kind = ToolKind::from_text(&tool.kind);
+    let row = table.find(material, Operation::of_kind(kind), &tool.cutting_material)?.clone();
+    let indexable = matches!(kind, ToolKind::FaceMill | ToolKind::BoringBar | ToolKind::TSlotMill)
+        || tool.cutting_material == "HM-Wendeplatte";
+    let result = calculate(&row, tool.diameter, tool.flutes, indexable, pitch)?;
+    Some((row, result))
 }
 
 /// Geometry of a tool for the display.
@@ -84,6 +118,7 @@ pub fn tool_defaults(number: i64, kind: ToolKind) -> Tool {
     tool.cut_length = cut;
     tool.stick_out = stick;
     tool.flutes = flutes;
+    tool.cutting_material = deckellink_core::cutting::default_cutting_material(kind).into();
     if kind == ToolKind::TorusMill {
         tool.corner_radius = 1.0;
     }
@@ -114,6 +149,22 @@ pub fn tool_hints(tool: &Tool, holders: &[Holder]) -> Vec<String> {
 }
 
 impl DeckelApp {
+    pub(crate) fn load_cutting(&mut self) {
+        self.cutting_table.load();
+        self.lib.cutting_rows = self.cutting_table.rows.clone();
+        self.tool_usage.load();
+        for problem in self.cutting_table.problems.iter().chain(&self.tool_usage.problems) {
+            self.log.warn(problem.clone());
+        }
+        if self.lib.tool_extras.material.is_empty() {
+            self.lib.tool_extras.material = self.cutting_table.materials().first().cloned().unwrap_or_default();
+        }
+    }
+
+    pub fn cutting_dirty(&self) -> bool {
+        self.lib.cutting_rows != self.cutting_table.rows
+    }
+
     pub(crate) fn load_holders(&mut self) {
         self.holder_table.load();
         self.lib.holders = self.holder_table.holders.clone();
@@ -246,6 +297,70 @@ impl DeckelApp {
                     ),
                     Err(err) => (false, format!("Halter nicht gespeichert: {err}")),
                 });
+            }
+            ToolAction::Regrind => {
+                let Some(tool) = lib.tool_selected.and_then(|i| lib.tools.get_mut(i)) else { return };
+                let new_d = lib.tool_extras.regrind_diameter;
+                if new_d.is_nan() || new_d <= 0.0 {
+                    lib.tool_status = Some((false, "Neuen Durchmesser eintragen.".into()));
+                    return;
+                }
+                let (number, before) = (tool.number, tool.diameter);
+                tool.diameter = new_d;
+                let note = lib.tool_extras.regrind_note.trim().to_string();
+                let result = self.tool_usage.regrind(number, before, new_d, &note, &now);
+                self.lib.tool_status = Some(match result {
+                    Ok(()) => (
+                        true,
+                        format!(
+                            "T{number}: Nachschliff eingetragen, Einsatzzeit zurückgesetzt. Neuer Ø {} – Werkzeugtabelle \
+                             speichern (F4).",
+                            deckellink_core::sim::py_g(new_d)
+                        ),
+                    ),
+                    Err(err) => (false, format!("Nachschliff nicht gespeichert: {err}")),
+                });
+                self.lib.tool_extras.regrind_note.clear();
+            }
+            ToolAction::ApplyCutting => {
+                let extras = lib.tool_extras.clone();
+                let Some(tool) = lib.tool_selected.and_then(|i| lib.tools.get_mut(i)) else { return };
+                match cutting_result(tool, &self.cutting_table, &extras.material, extras.pitch) {
+                    Some((_, result)) => {
+                        tool.speed = result.speed;
+                        tool.feed = result.feed;
+                        self.lib.tool_status =
+                            Some((true, "S und F übernommen – Werkzeugtabelle speichern (F4).".into()));
+                    }
+                    None => self.lib.tool_status = Some((false, "Keine passenden Schnittwerte in der Tabelle.".into())),
+                }
+            }
+            ToolAction::CuttingAdd => {
+                let base = lib.cutting_rows.last().cloned();
+                lib.cutting_rows.push(deckellink_core::cutting::CuttingRow {
+                    material: base.as_ref().map(|r| r.material.clone()).unwrap_or_else(|| "Werkstoff".into()),
+                    operation: base.as_ref().map_or(deckellink_core::cutting::Operation::Milling, |r| r.operation),
+                    cutting_material: "VHM".into(),
+                    vc: base.as_ref().map_or(100.0, |r| r.vc),
+                    fz: base.as_ref().map_or(0.05, |r| r.fz),
+                    note: String::new(),
+                });
+            }
+            ToolAction::CuttingRemove(index) => {
+                if index < lib.cutting_rows.len() {
+                    lib.cutting_rows.remove(index);
+                }
+            }
+            ToolAction::CuttingSave => {
+                let rows = lib.cutting_rows.clone();
+                self.lib.tool_status = Some(match self.cutting_table.save(&rows, &now) {
+                    Ok(()) => (true, format!("{} Schnittdaten-Zeilen gespeichert.", rows.len())),
+                    Err(err) => (false, format!("Schnittdaten nicht gespeichert: {err}")),
+                });
+            }
+            ToolAction::CuttingReload => {
+                self.cutting_table.load();
+                self.lib.cutting_rows = self.cutting_table.rows.clone();
             }
             ToolAction::HolderReload => {
                 self.load_holders();

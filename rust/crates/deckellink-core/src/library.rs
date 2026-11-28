@@ -475,6 +475,8 @@ impl ProgramLibrary {
         if versions.is_dir() {
             fs::rename(&versions, target.join("versions"))?;
         }
+        // additional data of the Rust version (search fields, release, setup sheet, photos)
+        crate::proginfo::InfoStore::new(&self.root).move_to(&entry.id, &target).map_err(std::io::Error::other)?;
         Ok(target)
     }
 

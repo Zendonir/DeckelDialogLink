@@ -310,6 +310,16 @@ fn library_softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
                         key("PRO-\nGRAMME", Action::Navigate(Page::Library), true),
                     ]
                 }
+                ToolsView::Cutting => [
+                    key("ZEILE\nNEU", t(ToolAction::CuttingAdd), true),
+                    None,
+                    None,
+                    key("SPEICHERN", t(ToolAction::CuttingSave), app.cutting_dirty() || app.cutting_table.templates),
+                    key("VERWERFEN", t(ToolAction::CuttingReload), app.cutting_dirty()),
+                    None,
+                    key("WERK-\nZEUGE", t(ToolAction::View(ToolsView::Tools)), true),
+                    key("PRO-\nGRAMME", Action::Navigate(Page::Library), true),
+                ],
                 ToolsView::Holders => {
                     let has = app.lib.holder_selected.is_some();
                     [
@@ -503,6 +513,18 @@ fn menu_bar(app: &mut DeckelApp, ui: &mut Ui) {
                     }
                 }
             });
+            ui.separator();
+            if ui.add_enabled(idle, egui::Button::new("Datensicherung erstellen …")).clicked() {
+                let name = crate::backup_app::default_backup_name(&app.now());
+                if let Some(path) = rfd::FileDialog::new().add_filter("ZIP", &["zip"]).set_file_name(name).save_file() {
+                    app.push(Action::Backup(crate::backup_app::BackupAction::Create(path)));
+                }
+            }
+            if ui.add_enabled(idle, egui::Button::new("Datensicherung wiederherstellen …")).clicked() {
+                if let Some(path) = rfd::FileDialog::new().add_filter("ZIP", &["zip"]).pick_file() {
+                    app.push(Action::Backup(crate::backup_app::BackupAction::PickRestore(path)));
+                }
+            }
             ui.separator();
             if ui.button("Beenden").clicked() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -1334,10 +1356,58 @@ fn dialogs(app: &mut DeckelApp, ctx: &egui::Context) {
             Dialog::DeleteProfile => crate::ui_extra::delete_profile_dialog(app, ui),
             Dialog::MarkVerified => crate::ui_extra::mark_verified_dialog(app, ui),
             Dialog::DeleteLibraryEntry => crate::ui_lib::delete_dialog(app, ui),
+            Dialog::RunFinished { title, lines } => run_finished_dialog(app, ui, &title, &lines),
+            Dialog::RestoreBackup { path, created_at, version, files } => {
+                restore_dialog(app, ui, &path, &created_at, &version, files)
+            }
         }
     });
     if modal.should_close() {
         app.push(Action::CloseDialog);
+    }
+}
+
+fn run_finished_dialog(app: &mut DeckelApp, ui: &mut Ui, title: &str, lines: &[String]) {
+    dialog_title(ui, title);
+    for line in lines {
+        ui.label(RichText::new(line).size(15.0));
+    }
+    let (cancel, confirm) = dialog_keys(ui, "SCHLIESSEN", "OK", true, None);
+    if cancel || confirm {
+        app.push(Action::CloseDialog);
+    }
+}
+
+fn restore_dialog(
+    app: &mut DeckelApp,
+    ui: &mut Ui,
+    path: &std::path::Path,
+    created_at: &str,
+    version: &str,
+    files: usize,
+) {
+    dialog_title(ui, "Datensicherung wiederherstellen");
+    ui.label(format!(
+        "Sicherung: {}\nErstellt: {}  (DeckelLink {})\nDateien: {}",
+        path.display(),
+        created_at.replace('T', " "),
+        if version.is_empty() { "?" } else { version },
+        files
+    ));
+    ui.add_space(6.0);
+    ui.label(
+        RichText::new(
+            "Die Dateien der Sicherung ersetzen die gleichnamigen Dateien im Datenordner (Programmverwaltung, \
+             Werkzeug-, Halter- und Schnittdatentabelle, Einstellungen, Profile …). Vorher wird der aktuelle Stand \
+             automatisch als ZIP im Ordner backups gesichert. Danach wird DeckelLink beendet.",
+        )
+        .color(DIM),
+    );
+    let (cancel, confirm) = dialog_keys(ui, "ABBRUCH", "WIEDERHERSTELLEN", !app.busy(), None);
+    if cancel {
+        app.push(Action::CloseDialog);
+    } else if confirm {
+        app.push(Action::Backup(crate::backup_app::BackupAction::ConfirmRestore(path.to_path_buf())));
     }
 }
 

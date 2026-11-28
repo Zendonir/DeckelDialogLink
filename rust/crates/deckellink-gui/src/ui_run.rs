@@ -77,6 +77,10 @@ pub fn run_box(app: &mut DeckelApp, ui: &mut Ui) {
             rows.push(("Hinweis", "Simulation: diese Zeiten lernen nur für den Simulationsmodus".into()));
         }
         fields(ui, "run-fields", &rows);
+        let mut notify = app.notify_run_end_enabled();
+        if ui.checkbox(&mut notify, "Meldung am Ende (Fenster blinkt in der Taskleiste)").changed() {
+            app.set_notify_run_end(notify);
+        }
         if run.mode == RunMode::DripFeed {
             ui.label(
                 RichText::new(

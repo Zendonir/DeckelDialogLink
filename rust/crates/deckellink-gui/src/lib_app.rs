@@ -30,9 +30,26 @@ pub enum LibAction {
     RestoreVersion(PathBuf),
     RequestDelete,
     ConfirmDelete,
-    Send { drip_feed: bool },
-    Simulate { edit: bool },
+    Send {
+        drip_feed: bool,
+    },
+    Simulate {
+        edit: bool,
+    },
     Tool(crate::tool_app::ToolAction),
+    /// Search text or filter changed.
+    Search,
+    Detail(crate::prog_app::DetailTab),
+    AddPhoto(PathBuf),
+    RemovePhoto(String),
+    /// Write the setup sheet as HTML; `open` shows it in the browser.
+    ExportSetupSheet {
+        open: bool,
+    },
+    OpenPath(PathBuf),
+    Compare(Option<PathBuf>),
+    /// Book produced parts of the selected program onto the tool life.
+    Book(u32),
     TemplateSave,
     ToolExport,
 }
@@ -55,6 +72,8 @@ pub struct LibState {
     pub holder_selected: Option<usize>,
     pub tools_view: crate::tool_app::ToolsView,
     pub view3d: crate::ui_tool3d::View3d,
+    pub tool_extras: crate::tool_app::ToolExtras,
+    pub cutting_rows: Vec<deckellink_core::cutting::CuttingRow>,
     pub template: ToolExportTemplate,
     pub status: Option<(bool, String)>,
     pub tool_status: Option<(bool, String)>,
@@ -102,10 +121,12 @@ impl DeckelApp {
         self.lib.entries = self.library.entries();
         let wanted = select.or_else(|| self.lib.selected.clone());
         self.lib.selected = wanted.filter(|id| self.lib.entries.iter().any(|e| &e.id == id));
+        self.load_infos();
         self.show_selected_entry();
     }
 
     fn show_selected_entry(&mut self) {
+        self.show_selected_info();
         let Some(entry) = self.lib.selected_entry().cloned() else {
             self.lib.name.clear();
             self.lib.number.clear();
@@ -139,6 +160,7 @@ impl DeckelApp {
         self.lib.tool_selected =
             self.lib.tool_selected.filter(|i| *i < self.lib.tools.len()).or((!self.lib.tools.is_empty()).then_some(0));
         self.load_holders();
+        self.load_cutting();
         let count = self.tool_db.tools.len();
         let mut text =
             if count > 0 { format!("{count} Werkzeug(e) geladen.") } else { "Noch keine Werkzeuge angelegt.".into() };
@@ -161,7 +183,10 @@ impl DeckelApp {
             return Vec::new();
         }
         let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let Some(entry) = self.library.get(&id).filter(|e| e.kind == EntryKind::Tools) else { return Vec::new() };
+        let Some(entry) = self.library.get(&id) else { return Vec::new() };
+        if entry.kind != EntryKind::Tools {
+            return self.program_send_notes(&entry);
+        }
         let mut notes = vec![
             "WERKZEUGDATEI: Beim Einlesen an der Steuerung werden Werkzeugdaten (Längen, Radien) überschrieben. Werte \
              vor der Bearbeitung an der Maschine kontrollieren."
@@ -235,8 +260,13 @@ impl DeckelApp {
                 let Some(entry) = self.lib.selected_entry().cloned() else { return };
                 let name = if self.lib.name.trim().is_empty() { entry.id.clone() } else { self.lib.name.clone() };
                 let kind = self.lib.kind.unwrap_or(entry.kind);
-                match self.library.update_meta(&entry, &name, kind, &self.lib.number, &self.lib.description) {
-                    Ok(_) => self.lib.status = Some((true, "Angaben gespeichert.".into())),
+                let result = self
+                    .library
+                    .update_meta(&entry, &name, kind, &self.lib.number, &self.lib.description)
+                    .map_err(|e| e.to_string())
+                    .and_then(|_| self.save_selected_info());
+                match result {
+                    Ok(()) => self.lib.status = Some((true, "Angaben gespeichert.".into())),
                     Err(err) => self.lib.status = Some((false, format!("Nicht gespeichert: {err}"))),
                 }
                 self.refresh_library(Some(entry.id));
@@ -302,6 +332,19 @@ impl DeckelApp {
                 }
             }
             LibAction::Tool(action) => self.handle_tool(action),
+            LibAction::Search => self.apply_search(),
+            LibAction::Detail(tab) => self.prog.detail = tab,
+            LibAction::AddPhoto(path) => self.add_photo(&path),
+            LibAction::RemovePhoto(name) => self.remove_photo(&name),
+            LibAction::ExportSetupSheet { open } => {
+                if let Some(path) = self.export_setup_sheet().filter(|_| open) {
+                    self.open_path(&path);
+                }
+            }
+            LibAction::OpenPath(path) => self.open_path(&path),
+            LibAction::Compare(Some(path)) => self.compare_version(&path),
+            LibAction::Compare(None) => self.prog.compare = None,
+            LibAction::Book(qty) => self.start_booking(qty),
             LibAction::TemplateSave => {
                 let template = self.lib.template.clone();
                 for (key, value) in TEMPLATE_KEYS.iter().zip([template.header, template.line, template.footer]) {

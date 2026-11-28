@@ -573,6 +573,9 @@ fn drip_feed_runtime_live_view_and_learning() {
         assert_eq!(h.app.send_state, SendState::Completed, "{:?}", h.app.send_error);
         let run = h.app.run.clone().unwrap();
         let finish = run.finished.clone().expect("finished");
+        // the end of a drip feed run is announced
+        assert!(matches!(h.app.dialog, Some(Dialog::RunFinished { .. })), "{:?}", h.app.dialog);
+        h.act(Action::CloseDialog);
         assert!(finish.completed && finish.actual_s > 0.0);
         assert!(run.raw_estimate.is_some_and(|e| e > 0.0), "simulation estimate");
         assert!(h.app.sim.follow_line.is_some(), "live view followed the transfer");
@@ -630,4 +633,127 @@ fn tool_management_with_holders_and_3d_view() {
     h.frame();
     h.act(Action::Lib(LibAction::Tool(ToolAction::Remove)));
     assert_eq!(h.app.lib.tools.len(), 1);
+}
+
+#[test]
+fn program_search_release_setup_compare_and_tool_life() {
+    use deckellink_core::proginfo::ReleaseStatus;
+    use deckellink_core::toolusage::LifeState;
+    use deckellink_gui::backup_app::BackupAction;
+    use deckellink_gui::lib_app::LibAction;
+    use deckellink_gui::prog_app::DetailTab;
+    let mut h = Harness::new("progextras");
+    std::fs::create_dir_all(&h.root).unwrap();
+    let a = h.root.join("FLANSCH.nc");
+    std::fs::write(&a, b"N10 T3 M6\r\nN20 G1 X100 F1000\r\nN30 M30\r\n").unwrap();
+    let b = h.root.join("DECKEL.nc");
+    std::fs::write(&b, b"N10 T4 M6\r\nN20 G83 Z-10\r\nN30 M30\r\n").unwrap();
+    h.act(Action::Navigate(Page::Library));
+    let flansch = h.app.library_import(&a).unwrap();
+    h.app.library_import(&b).unwrap();
+    // search fields, tags and release status
+    h.act(Action::Lib(LibAction::Select(flansch.id.clone())));
+    h.app.prog.info_edit.customer = "Müller GmbH".into();
+    h.app.prog.tags_text = "Serie, Alu".into();
+    h.app.prog.info_edit.status = ReleaseStatus::Released;
+    h.app.prog.info_edit.setup.zero_point = "Mitte Bohrung".into();
+    h.act(Action::Lib(LibAction::SaveMeta));
+    assert!(h.app.lib.status.as_ref().is_some_and(|s| s.0), "{:?}", h.app.lib.status);
+    let info = h.app.info_store.load(&flansch.id);
+    assert_eq!((info.status, info.tags.len()), (ReleaseStatus::Released, 2));
+    for (query, content, expected) in
+        [("müller", false, 1), ("T4", false, 1), ("G83", false, 0), ("G83", true, 1), ("", false, 2)]
+    {
+        h.app.prog.query = query.into();
+        h.app.prog.search_content = content;
+        h.act(Action::Lib(LibAction::Search));
+        assert_eq!(h.app.prog.visible.len(), expected, "{query}");
+    }
+    h.app.prog.query.clear();
+    h.app.prog.status_filter = Some(ReleaseStatus::Released);
+    h.act(Action::Lib(LibAction::Search));
+    assert_eq!(h.app.prog.visible, vec![flansch.id.clone()]);
+    // send notes: released program without notes about the release, unknown tool reported
+    let notes = h.app.library_send_notes(&flansch.path);
+    assert!(notes.iter().all(|n| !n.starts_with("Freigabe")), "{notes:?}");
+    assert!(notes.iter().any(|n| n.contains("T3: nicht in der Werkzeugtabelle")), "{notes:?}");
+    // a new version makes it a draft again; comparison shows the change
+    let newer = h.root.join("neu.nc");
+    std::fs::write(&newer, b"N10 T3 M6\r\nN20 G1 X120 F1000\r\nN30 M30\r\n").unwrap();
+    assert!(h.app.library_new_version(&flansch, &newer));
+    assert_eq!(h.app.prog.info_edit.status, ReleaseStatus::Draft);
+    assert!(h.app.library_send_notes(&flansch.path).iter().any(|n| n.contains("ENTWURF")));
+    h.act(Action::Lib(LibAction::Detail(DetailTab::Versions)));
+    let version = h.app.lib.versions[0].clone();
+    h.act(Action::Lib(LibAction::Compare(Some(version))));
+    let comparison = h.app.prog.compare.as_ref().unwrap().1.clone().unwrap();
+    assert_eq!((comparison.added, comparison.removed), (1, 1));
+    // setup sheet: photo and HTML export with the tool list
+    let photo = h.root.join("Aufspannung.png");
+    std::fs::write(&photo, b"\x89PNG\r\n").unwrap();
+    h.act(Action::Lib(LibAction::AddPhoto(photo.clone())));
+    assert_eq!(h.app.prog.info_edit.setup.photos.len(), 1);
+    h.act(Action::Lib(LibAction::Detail(DetailTab::Setup)));
+    h.act(Action::Lib(LibAction::ExportSetupSheet { open: false }));
+    let sheet = std::fs::read_to_string(h.app.prog.last_export.clone().unwrap()).unwrap();
+    assert!(sheet.contains("Mitte Bohrung") && sheet.contains("T3") && sheet.contains("Aufspannung.png"));
+    // tool life: tool T3 with a limit, book 5 parts (7.2 s cutting time each: X0 -> X120 at F1000)
+    h.act(Action::Navigate(Page::Tools));
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Add)));
+    {
+        let tool = &mut h.app.lib.tools[0];
+        tool.number = 3;
+        tool.life_min = 0.7;
+    }
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Save)));
+    h.act(Action::Navigate(Page::Library));
+    h.act(Action::Lib(LibAction::Select(flansch.id.clone())));
+    h.act(Action::Lib(LibAction::Book(5)));
+    let start = Instant::now();
+    while h.app.prog.booking.is_some() {
+        assert!(start.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(20));
+        h.frame();
+    }
+    let usage = h.app.tool_usage.get(3);
+    assert!((usage.used_s - 36.0).abs() < 0.5, "{usage:?} {:?}", h.app.prog.status);
+    assert_eq!(usage.life_state(0.7), LifeState::Warn);
+    h.act(Action::Lib(LibAction::Book(2)));
+    while h.app.prog.booking.is_some() {
+        std::thread::sleep(Duration::from_millis(20));
+        h.frame();
+    }
+    assert!(h.app.library_send_notes(&flansch.path).iter().any(|n| n.contains("Standzeit erreicht")));
+    // regrind resets the time and takes the new diameter
+    h.act(Action::Navigate(Page::Tools));
+    h.app.lib.tool_extras.regrind_diameter = 9.8;
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Regrind)));
+    assert!(h.app.tool_usage.get(3).used_s.abs() < 1e-9);
+    assert!((h.app.lib.tools[0].diameter - 9.8).abs() < 1e-12);
+    // cutting data calculator and table
+    h.app.lib.tool_extras.material = "Baustahl".into();
+    h.app.lib.tools[0].flutes = 4;
+    h.act(Action::Lib(LibAction::Tool(ToolAction::ApplyCutting)));
+    assert!(h.app.lib.tools[0].speed > 3000.0 && h.app.lib.tools[0].feed > 0.0, "{:?}", h.app.lib.tool_status);
+    h.act(Action::Lib(LibAction::Tool(ToolAction::View(deckellink_gui::tool_app::ToolsView::Cutting))));
+    h.frame();
+    h.act(Action::Lib(LibAction::Tool(ToolAction::CuttingAdd)));
+    h.act(Action::Lib(LibAction::Tool(ToolAction::CuttingSave)));
+    assert!(h.app.cutting_table.path.is_file() && !h.app.cutting_table.templates);
+    // data backup of the whole data folder
+    let target = h.root.join("export").join("sicherung.zip");
+    h.act(Action::Backup(BackupAction::Create(target.clone())));
+    let info = deckellink_core::databackup::inspect(&target).unwrap();
+    assert!(info.files.iter().any(|f| f.starts_with("library/info/")), "{:?}", info.files);
+    assert!(info.files.iter().any(|f| f == "tool_usage.json"));
+    h.act(Action::Backup(BackupAction::PickRestore(target.clone())));
+    assert!(matches!(h.app.dialog, Some(Dialog::RestoreBackup { .. })));
+    h.act(Action::Backup(BackupAction::ConfirmRestore(target)));
+    assert!(h.app.restored && matches!(h.app.dialog, Some(Dialog::RunFinished { .. })));
+    // every page draws
+    for tab in [DetailTab::Info, DetailTab::Setup, DetailTab::Versions] {
+        h.act(Action::Navigate(Page::Library));
+        h.act(Action::Lib(LibAction::Detail(tab)));
+        h.frame();
+    }
 }

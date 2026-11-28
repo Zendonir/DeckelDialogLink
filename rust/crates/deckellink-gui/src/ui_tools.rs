@@ -13,6 +13,7 @@ use crate::lib_app::LibAction;
 use crate::theme::{fields, message, screen_box, Tone, DIM, GREEN, ORANGE, RED, TEXT, YELLOW};
 use crate::tool_app::{cutting_speed, feed_per_tooth, geometry, tool_hints, ToolAction, ToolsView};
 use crate::ui_tool3d::{self, Body, DiameterMark, Dimension};
+use deckellink_core::toolusage::{LifeState, ToolUsage};
 
 const PANEL_HEIGHT: f32 = 640.0;
 const LIST_WIDTH: f32 = 330.0;
@@ -36,6 +37,7 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
         for (view, label, count, dirty) in [
             (ToolsView::Tools, "Werkzeuge", app.lib.tools.len(), app.tools_dirty()),
             (ToolsView::Holders, "SK40-Halter", app.lib.holders.len(), app.holders_dirty()),
+            (ToolsView::Cutting, "Schnittdaten", app.lib.cutting_rows.len(), app.cutting_dirty()),
         ] {
             let mark = if dirty { " *" } else { "" };
             let text = RichText::new(format!("{label} ({count}){mark}")).monospace().size(15.0);
@@ -43,7 +45,7 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
                 action = Some(ToolAction::View(view));
             }
         }
-        if app.tools_dirty() || app.holders_dirty() {
+        if app.tools_dirty() || app.holders_dirty() || app.cutting_dirty() {
             ui.label(RichText::new("* nicht gespeicherte Änderungen (F4 speichern)").color(ORANGE));
         }
     });
@@ -58,6 +60,7 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
             crate::ui_lib::tool_template(app, ui);
         }
         ToolsView::Holders => holders_view(app, ui),
+        ToolsView::Cutting => cutting_view(app, ui),
     }
 }
 
@@ -122,10 +125,13 @@ fn tool_list(app: &mut DeckelApp, ui: &mut Ui) -> Option<ToolAction> {
             |ui| {
                 for (index, tool) in app.lib.tools.iter().enumerate() {
                     let bad = !tool.problems().is_empty() || !tool_hints(tool, &app.lib.holders).is_empty();
+                    let life = app.tool_usage.get(tool.number).life_state(tool.life_min);
                     let kind = ToolKind::from_text(&tool.kind).label();
                     let text = format!("T{:<4} {:<24} Ø{}", tool.number, kind, py_g(tool.diameter));
                     let selected = app.lib.tool_selected == Some(index);
-                    let color = if bad {
+                    let color = if life == LifeState::Exceeded {
+                        RED
+                    } else if bad || life == LifeState::Warn {
                         ORANGE
                     } else if selected {
                         YELLOW
@@ -179,6 +185,7 @@ fn tool_form(app: &mut DeckelApp, ui: &mut Ui) -> Option<ToolAction> {
                 for kind in ToolKind::ALL {
                     if ui.selectable_label(current == kind && tool.kind == kind.label(), kind.label()).clicked() {
                         tool.kind = kind.label().into();
+                        tool.cutting_material = deckellink_core::cutting::default_cutting_material(kind).into();
                         if tool.tip_angle <= 0.0 || current.default_tip_angle() > 0.0 {
                             tool.tip_angle = kind.default_tip_angle();
                         }
@@ -254,6 +261,26 @@ fn tool_form(app: &mut DeckelApp, ui: &mut Ui) -> Option<ToolAction> {
                 }
             });
             ui.end_row();
+            label(ui, "Schneidstoff");
+            egui::ComboBox::from_id_salt("tool-cutting-material")
+                .width(250.0)
+                .selected_text(&tool.cutting_material)
+                .show_ui(ui, |ui| {
+                    for material in deckellink_core::cutting::CUTTING_MATERIALS {
+                        ui.selectable_value(&mut tool.cutting_material, material.to_string(), material);
+                    }
+                });
+            ui.end_row();
+            label(ui, "Standzeit-Grenze");
+            ui.add(
+                egui::DragValue::new(&mut tool.life_min)
+                    .speed(1.0)
+                    .range(0.0..=100_000.0)
+                    .max_decimals(0)
+                    .suffix(" min"),
+            )
+            .on_hover_text("Schnittzeit bis zum Nachschleifen bzw. Wechsel; 0 = keine Überwachung");
+            ui.end_row();
             label(ui, "Bemerkung");
             ui.add(egui::TextEdit::multiline(&mut tool.note).desired_rows(2).desired_width(250.0));
             ui.end_row();
@@ -315,8 +342,30 @@ fn tool_display(app: &mut DeckelApp, ui: &mut Ui) {
             "Vorschub/Zahn fz",
             feed_per_tooth(&tool).map_or_else(|| "-".into(), |fz| format!("{fz:.3} mm").replace('.', ",")),
         ));
+        let usage = app.tool_usage.get(tool.number);
+        rows.push(("Standzeit", life_text(&usage, tool.life_min)));
+        if let Some(last) = usage.regrinds.last() {
+            rows.push((
+                "Letzter Nachschliff",
+                format!(
+                    "{}  Ø {} → {}  ({} Nachschliffe)",
+                    last.timestamp.get(..10).unwrap_or(""),
+                    py_g(last.diameter_before),
+                    py_g(last.diameter_after),
+                    usage.regrinds.len()
+                ),
+            ));
+        }
         fields(ui, "tool-data", &rows);
-        let problems: Vec<String> = tool.problems().into_iter().chain(tool_hints(&tool, &app.lib.holders)).collect();
+        let mut problems: Vec<String> =
+            tool.problems().into_iter().chain(tool_hints(&tool, &app.lib.holders)).collect();
+        match usage.life_state(tool.life_min) {
+            LifeState::Exceeded => {
+                problems.push("Standzeit erreicht – Werkzeug prüfen, nachschleifen oder wechseln".into())
+            }
+            LifeState::Warn => problems.push("Standzeit zu mehr als 80 % verbraucht".into()),
+            _ => {}
+        }
         if problems.is_empty() {
             ui.label(RichText::new("Daten plausibel.").color(GREEN));
         } else {
@@ -325,10 +374,213 @@ fn tool_display(app: &mut DeckelApp, ui: &mut Ui) {
             }
         }
     });
+    let mut regrind = false;
+    screen_box(ui, "Nachschliff / Ersatz", |ui| {
+        let extras = &mut app.lib.tool_extras;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("neuer Ø").monospace().color(DIM));
+            if extras.regrind_diameter <= 0.0 {
+                extras.regrind_diameter = tool.diameter;
+            }
+            ui.add(
+                egui::DragValue::new(&mut extras.regrind_diameter)
+                    .speed(0.01)
+                    .range(0.0..=500.0)
+                    .max_decimals(3)
+                    .suffix(" mm"),
+            );
+            ui.add(egui::TextEdit::singleline(&mut extras.regrind_note).hint_text("Bemerkung").desired_width(200.0));
+            regrind = ui
+                .button("Nachschliff eintragen")
+                .on_hover_text("Einsatzzeit auf 0 setzen, Ø übernehmen und im Verlauf vermerken")
+                .clicked();
+        });
+        ui.label(
+            RichText::new(
+                "Einsatzzeit = geschätzte Schnittzeit aus der Simulation: automatisch nach vollständigem Nachladebetrieb \
+                 (real) und über „Gefertigt buchen“ in der Programmverwaltung.",
+            )
+            .size(11.5)
+            .color(DIM),
+        );
+    });
+    if regrind {
+        app.push(Action::Lib(LibAction::Tool(ToolAction::Regrind)));
+    }
+}
+
+fn minutes(seconds: f64) -> String {
+    format!("{:.0} min", seconds / 60.0)
+}
+
+/// Short form for tables: "49/60 min (82 %)" or "49 min".
+pub fn life_short(usage: &ToolUsage, limit_min: f64) -> String {
+    if limit_min > 0.0 {
+        format!(
+            "{:.0}/{} min ({:.0} %)",
+            usage.used_s / 60.0,
+            py_g(limit_min),
+            usage.used_s / (limit_min * 60.0) * 100.0
+        )
+    } else {
+        format!("{:.0} min", usage.used_s / 60.0)
+    }
+}
+
+/// "12 min von 60 min (20 %)".
+pub fn life_text(usage: &ToolUsage, limit_min: f64) -> String {
+    if limit_min > 0.0 {
+        format!(
+            "{} von {} min ({:.0} %), gesamt {}",
+            minutes(usage.used_s),
+            py_g(limit_min),
+            usage.used_s / (limit_min * 60.0) * 100.0,
+            minutes(usage.total_s)
+        )
+    } else {
+        format!("{} seit Nachschliff, gesamt {} (keine Grenze)", minutes(usage.used_s), minutes(usage.total_s))
+    }
+}
+
+fn cutting_view(app: &mut DeckelApp, ui: &mut Ui) {
+    let mut remove = None;
+    screen_box(ui, "Schnittdatentabelle (eigene Werte)", |ui| {
+        message(ui, Tone::Warn, "Startwerte ohne Gewähr", |ui| {
+            ui.label(
+                "Die mitgelieferten Zeilen sind vorsichtige Lehrbuch-Startwerte, keine Herstellerangaben. Werte des \
+                 Werkzeugherstellers und eigene Erfahrung eintragen. fz gilt bei Vollhartmetall/HSS für Ø 10 mm und wird \
+                 mit dem Durchmesser skaliert; bei Wendeplatten unverändert.",
+            );
+        });
+        if app.cutting_table.templates {
+            ui.label(RichText::new("Startwerte – mit F4 als eigene Tabelle speichern.").color(ORANGE));
+        }
+        ScrollArea::vertical().id_salt("cutting-table").max_height(560.0).show(ui, |ui| {
+            egui::Grid::new("cutting-grid").num_columns(7).striped(true).spacing([8.0, 3.0]).show(ui, |ui| {
+                for title in ["Werkstoff", "Bearbeitung", "Schneidstoff", "vc m/min", "fz mm", "Bemerkung", ""] {
+                    ui.label(RichText::new(title).monospace().color(YELLOW));
+                }
+                ui.end_row();
+                for (index, row) in app.lib.cutting_rows.iter_mut().enumerate() {
+                    ui.add_sized([170.0, 22.0], egui::TextEdit::singleline(&mut row.material));
+                    egui::ComboBox::from_id_salt(("cut-op", index))
+                        .width(130.0)
+                        .selected_text(row.operation.label())
+                        .show_ui(ui, |ui| {
+                            for op in deckellink_core::cutting::Operation::ALL {
+                                ui.selectable_value(&mut row.operation, op, op.label());
+                            }
+                        });
+                    egui::ComboBox::from_id_salt(("cut-mat", index))
+                        .width(140.0)
+                        .selected_text(&row.cutting_material)
+                        .show_ui(ui, |ui| {
+                            for material in deckellink_core::cutting::CUTTING_MATERIALS {
+                                ui.selectable_value(&mut row.cutting_material, material.to_string(), material);
+                            }
+                        });
+                    ui.add(egui::DragValue::new(&mut row.vc).speed(1.0).range(0.0..=2000.0).max_decimals(1));
+                    ui.add(egui::DragValue::new(&mut row.fz).speed(0.001).range(0.0..=5.0).max_decimals(3));
+                    ui.add_sized([320.0, 22.0], egui::TextEdit::singleline(&mut row.note));
+                    if ui.small_button("entf.").clicked() {
+                        remove = Some(index);
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+    });
+    if let Some(index) = remove {
+        app.push(Action::Lib(LibAction::Tool(ToolAction::CuttingRemove(index))));
+    }
+}
+
+fn tool_form_column(app: &mut DeckelApp, ui: &mut Ui) -> Option<ToolAction> {
+    let action = tool_form(app, ui);
+    calculator(app, ui).or(action)
+}
+
+/// Cutting data calculator for the selected tool.
+fn calculator(app: &mut DeckelApp, ui: &mut Ui) -> Option<ToolAction> {
+    let tool = app.lib.tool_selected.and_then(|i| app.lib.tools.get(i)).cloned()?;
+    let kind = ToolKind::from_text(&tool.kind);
+    let operation = deckellink_core::cutting::Operation::of_kind(kind);
+    let mut action = None;
+    screen_box(ui, "Schnittdaten-Rechner", |ui| {
+        let materials = app.cutting_table.materials();
+        let extras = &mut app.lib.tool_extras;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Werkstoff").monospace().color(DIM));
+            egui::ComboBox::from_id_salt("calc-material").width(170.0).selected_text(&extras.material).show_ui(
+                ui,
+                |ui| {
+                    for material in &materials {
+                        ui.selectable_value(&mut extras.material, material.clone(), material);
+                    }
+                },
+            );
+            if operation == deckellink_core::cutting::Operation::Tapping {
+                if extras.pitch <= 0.0 {
+                    extras.pitch = deckellink_core::cutting::metric_coarse_pitch(tool.diameter).unwrap_or(1.0);
+                }
+                ui.label(RichText::new("Steigung").monospace().color(DIM));
+                ui.add(
+                    egui::DragValue::new(&mut extras.pitch).speed(0.05).range(0.1..=10.0).max_decimals(3).suffix(" mm"),
+                );
+            }
+        });
+        let extras = app.lib.tool_extras.clone();
+        match crate::tool_app::cutting_result(&tool, &app.cutting_table, &extras.material, extras.pitch) {
+            Some((row, result)) => {
+                ui.label(
+                    RichText::new(format!(
+                        "{} · {} · {}: vc {} m/min{}",
+                        row.material,
+                        operation.label(),
+                        row.cutting_material,
+                        py_g(row.vc),
+                        if result.fz > 0.0 { format!(", fz {:.3} mm", result.fz) } else { String::new() }
+                    ))
+                    .monospace()
+                    .color(TEXT),
+                );
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("S {} 1/min   F {} mm/min", py_g(result.speed), py_g(result.feed)))
+                            .monospace()
+                            .strong()
+                            .color(YELLOW),
+                    );
+                    if ui.button("S und F übernehmen").clicked() {
+                        action = Some(ToolAction::ApplyCutting);
+                    }
+                });
+                ui.label(RichText::new(&result.explanation).size(11.5).color(DIM));
+            }
+            None => {
+                ui.label(
+                    RichText::new(format!(
+                        "Keine Zeile für {} · {} in der Schnittdatentabelle.",
+                        operation.label(),
+                        tool.cutting_material
+                    ))
+                    .color(ORANGE),
+                );
+            }
+        }
+        ui.label(
+            RichText::new(
+                "Werte aus der eigenen Tabelle (Reiter Schnittdaten) – Startwerte, an Herstellerangaben anpassen.",
+            )
+            .size(11.5)
+            .color(DIM),
+        );
+    });
+    action
 }
 
 fn tools_view(app: &mut DeckelApp, ui: &mut Ui) {
-    columns(app, ui, tool_list, tool_form, tool_display);
+    columns(app, ui, tool_list, tool_form_column, tool_display);
 }
 
 fn holder_list(app: &mut DeckelApp, ui: &mut Ui) -> Option<ToolAction> {

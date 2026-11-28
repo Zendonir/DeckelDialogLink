@@ -55,3 +55,51 @@ Beim Senden einer Werkzeugdatei zeigt der Bestätigungsdialog zusätzlich:
 
 - dass Werkzeugdaten (Längen, Radien) an der Steuerung überschrieben werden und vor der Bearbeitung zu prüfen sind,
 - bei Vorlagen-Dateien, dass das Format **nicht verifiziert** ist.
+
+## Erweiterungen der Rust-Version
+
+### Suche, Schlagworte und Freigabe
+
+- Über der Liste: Suchfeld, Statusfilter und „im Programmtext“. Alle Suchwörter müssen vorkommen – in Name, Nummer, Beschreibung, Kunde, Teilenummer, Werkstoff, Schlagworten oder Status. „T5“ findet Programme mit dem Werkzeugaufruf T5.
+- Reiter **Angaben**: Kunde, Teilenummer, Werkstoff, Schlagworte (durch Komma getrennt) und **Freigabe** (Entwurf, Eingefahren, Freigegeben) mit Notiz und Datum.
+- Eine Freigabe gilt für genau den Programmstand, für den sie gesetzt wurde. Nach einer neuen Version (Import, Simulator, Wiederherstellen) gilt das Programm wieder als **Entwurf**.
+- Vor dem Senden zeigt die Bestätigung einen Hinweis, wenn das Programm nicht freigegeben ist, ein Werkzeug fehlt oder eine Standzeit erreicht ist.
+
+Ablage: `library/info/<Name>.json`; die bisherigen Angaben (`<Name>.json`) bleiben unverändert.
+
+### Einrichteblatt
+
+Reiter **Einrichteblatt**: Nullpunkt, Spannmittel, Rohteil, Bemerkungen, Fotos und die **Rüstliste** (Werkzeuge des Programms mit Art, Ø, L, Halter und Standzeit; fehlende Werkzeuge rot).
+
+- Fotos (PNG, JPEG bis 20 MB) werden nach `library/files/<Name>/` kopiert; das Original bleibt unverändert. „entfernen“ verschiebt nach `removed/`.
+- **Drucken (HTML)** schreibt das Blatt in den Export-Ordner (nie überschreibend) und öffnet es im Browser – von dort drucken oder als PDF speichern.
+- **Gefertigt: n Stück → auf Standzeit buchen** simuliert das Programm und bucht die Schnittzeit je Werkzeug × Stückzahl.
+
+### Versionsvergleich
+
+Reiter **Versionen**: „vergleichen“ zeigt die frühere Version (links) und den aktuellen Stand (rechts) nebeneinander. Entfernte Zeilen sind rot, neue oder geänderte grün.
+
+### Standzeit
+
+- Werkzeugfeld **Standzeit-Grenze** (Minuten Schnittzeit, 0 = keine Überwachung).
+- Die Einsatzzeit ist eine **Schätzung aus der Simulation** (Vorschub- und Eilgangwege je Werkzeug), keine gemessene Spindelzeit. Sie wird gebucht
+  - automatisch nach einem vollständigen **realen** Nachladebetrieb: die gemessene Laufzeit, aufgeteilt nach dem Schnittzeitanteil der Werkzeuge;
+  - über „Gefertigt … buchen“ im Einrichteblatt.
+- Ab 80 % erscheint eine Warnung, ab 100 % ist das Werkzeug rot markiert.
+- **Nachschliff eintragen** (Werkzeugdaten): neuer Ø wird übernommen, die Einsatzzeit beginnt bei 0, der Vorgang steht im Verlauf. Danach die Werkzeugtabelle speichern.
+
+Ablage: `<Datenordner>/tool_usage.json`.
+
+### Schnittdaten-Rechner
+
+- Werkzeugfeld **Schneidstoff** (HSS, VHM, HM-Wendeplatte); unter der Eingabemaske Werkstoff wählen.
+- S = vc · 1000 / (π · D); F = fz · z · S. Bei Gewindebohrern F = S · Steigung (für metrische Regelgewinde wird die Steigung vorgeschlagen).
+- fz gilt bei Vollhartmetall/HSS für Ø 10 mm und wird mit D/10 skaliert (Faktor 0,3 bis 2); bei Wendeplatten unverändert.
+- Reiter **Schnittdaten**: eigene Tabelle (`cutting_data.json`, Sicherung vor dem Speichern). Die mitgelieferten Zeilen sind **vorsichtige Lehrbuch-Startwerte, keine Herstellerangaben** – bitte durch die Werte des Werkzeugherstellers und eigene Erfahrung ersetzen.
+
+### Datensicherung
+
+Menü **Datei → Datensicherung erstellen …** schreibt den gesamten Datenordner (Programmverwaltung mit Versionen, Fotos und Angaben, Werkzeug-, Halter- und Schnittdatentabelle, Standzeiten, Laufzeiten, Steuerungsmeldungen, Empfangsarchiv, Parametersätze, Profile, Einstellungen) als eine ZIP-Datei, z. B. auf USB-Stick oder NAS. Ausgenommen sind die Ordner `backups`, `logs` und `raw`.
+
+**Datei → Datensicherung wiederherstellen …** prüft die Datei, sichert vorher den aktuellen Stand als ZIP im Ordner `backups` und schreibt dann die Dateien der Sicherung zurück. Es wird nichts gelöscht. Danach beendet sich DeckelLink und muss neu gestartet werden.
+

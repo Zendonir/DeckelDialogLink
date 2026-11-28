@@ -78,6 +78,10 @@ pub struct Tool {
     pub stick_out: f64,
     pub corner_radius: f64,
     pub tip_angle: f64,
+    /// Cutting material (HSS, VHM, HM-Wendeplatte) for the cutting data calculator.
+    pub cutting_material: String,
+    /// Tool life limit in minutes of cutting time (0 = none).
+    pub life_min: f64,
 }
 
 impl Tool {
@@ -98,6 +102,8 @@ impl Tool {
             stick_out: 40.0,
             corner_radius: 0.0,
             tip_angle: 0.0,
+            cutting_material: "VHM".into(),
+            life_min: 0.0,
         }
     }
 
@@ -140,6 +146,8 @@ impl Tool {
             "stick_out": self.stick_out,
             "corner_radius": self.corner_radius,
             "tip_angle": self.tip_angle,
+            "cutting_material": self.cutting_material,
+            "life_min": self.life_min,
         })
     }
 
@@ -195,6 +203,8 @@ impl Tool {
             stick_out: geometry("stick_out", defaults.stick_out),
             corner_radius: geometry("corner_radius", defaults.corner_radius),
             tip_angle: geometry("tip_angle", defaults.tip_angle),
+            cutting_material: text("cutting_material").unwrap_or(defaults.cutting_material),
+            life_min: geometry("life_min", defaults.life_min),
         })
     }
 }

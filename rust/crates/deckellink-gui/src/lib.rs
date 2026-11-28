@@ -8,9 +8,11 @@
 pub mod app;
 pub mod app_extra;
 pub mod applog;
+pub mod backup_app;
 pub mod help_app;
 pub mod lib_app;
 pub mod logic;
+pub mod prog_app;
 pub mod run_app;
 pub mod sim_app;
 pub mod smoke;

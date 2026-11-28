@@ -184,6 +184,25 @@ impl DeckelApp {
         }
     }
 
+    fn book_run_tool_times(&mut self, actual_s: f64) {
+        let Some(run) = self.run.as_ref() else { return };
+        let Some(playback) = self.sim.playback.as_ref().filter(|_| self.sim.follow_path.as_ref() == Some(&run.path))
+        else {
+            return;
+        };
+        let times = deckellink_core::toolusage::scale_times(
+            &deckellink_core::toolusage::tool_times(&playback.result),
+            actual_s,
+        );
+        let source = format!("Nachladebetrieb {}", run.program);
+        let now = self.run_clock.now();
+        match self.tool_usage.book(&times, &source, &now) {
+            Ok(()) if !times.is_empty() => self.log.info(format!("Standzeit gebucht: {} Werkzeug(e)", times.len())),
+            Ok(()) => {}
+            Err(err) => self.log.warn(format!("Standzeit nicht gespeichert: {err}")),
+        }
+    }
+
     /// Finish tracking and store the run (learning).
     pub(crate) fn finish_run_tracking(&mut self, result: &SendResult) {
         let now = self.monotonic();
@@ -217,9 +236,30 @@ impl DeckelApp {
                 self.log.warn(format!("Laufzeit nicht gespeichert: {err}"));
             }
         }
+        // tool life: real, complete drip feed runs book the measured time onto the tools,
+        // split by the simulated cutting time of each tool
+        if completed && started && !simulated && mode == RunMode::DripFeed {
+            self.book_run_tool_times(actual_s);
+        }
         let next_correction = self.runtime_history.correction(mode, simulated);
         if let Some(run) = self.run.as_mut() {
             run.finished = Some(RunFinish { actual_s, completed, predicted_s: predicted, next_correction });
+        }
+        if mode == RunMode::DripFeed || actual_s >= crate::backup_app::NOTIFY_MIN_SEND_S {
+            let program = self.run.as_ref().map(|r| r.program.clone()).unwrap_or_default();
+            let mut lines = vec![
+                format!("Programm: {program}"),
+                format!("Ergebnis: {}", if completed { "vollständig übertragen" } else { "abgebrochen" }),
+                format!("Laufzeit: {}", crate::logic::format_duration(actual_s)),
+            ];
+            if let Some(p) = predicted {
+                lines.push(format!("Vorher geschätzt: {}", crate::logic::format_duration(p)));
+            }
+            if mode == RunMode::DripFeed && completed {
+                lines.push("Die CNC arbeitet die gepufferten Sätze noch ab – Maschine beobachten.".into());
+            }
+            let title = format!("{} {}", mode.label(), if completed { "beendet" } else { "abgebrochen" });
+            self.notify_run_end(title, lines);
         }
         self.log.info(format!(
             "Laufzeit {}: {:.1} s (geschätzt {}), abgeschlossen: {completed}",

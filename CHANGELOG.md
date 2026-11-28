@@ -2,6 +2,25 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.9.0-alpha.4] – 2026-11-28
+
+### Neu (Rust): Standzeit, Schnittdaten, Programmsuche, Freigabe, Einrichteblatt, Versionsvergleich, Laufzeitmeldung, Datensicherung
+- **Standzeit je Werkzeug:**
+  - Neues Feld „Standzeit-Grenze“ (Minuten Schnittzeit).
+  - Die Einsatzzeit wird aus der Simulation geschätzt: automatisch nach einem vollständigen, realen Nachladebetrieb (gemessene Laufzeit, nach Schnittzeitanteil auf die Werkzeuge verteilt) und über „Gefertigt: n Stück → auf Standzeit buchen“ im Einrichteblatt.
+  - Warnung ab 80 %, rot ab 100 % (Werkzeugliste, Werkzeugdaten, Rüstliste, Hinweis vor dem Senden).
+  - „Nachschliff eintragen“ setzt die Zeit zurück, übernimmt den neuen Ø und führt einen Verlauf (`tool_usage.json`).
+- **Schnittdaten-Rechner:**
+  - Werkstoff wählen, S = vc·1000/(π·D) und F = fz·z·S werden berechnet und mit einem Klick übernommen; Gewindebohrer mit F = S·Steigung (metrische Regelsteigung vorgeschlagen).
+  - Neues Werkzeugfeld „Schneidstoff“ (HSS, VHM, HM-Wendeplatte).
+  - Eigene Tabelle im neuen Reiter „Schnittdaten“ (`cutting_data.json`, Sicherung vor dem Speichern); die mitgelieferten Zeilen sind vorsichtige Lehrbuch-Startwerte, keine Herstellerangaben.
+- **Suche und Schlagworte:** Kunde, Teilenummer, Werkstoff und Schlagworte je Programm; die Suche findet auch Werkzeuge („T5“) und auf Wunsch Text im Programm; Filter nach Status.
+- **Freigabestatus:** Entwurf, eingefahren, freigegeben mit Datum und Notiz. Die Freigabe gilt für genau einen Programmstand – nach einer neuen Version gilt das Programm wieder als Entwurf. Vor dem Senden erscheint ein Hinweis, wenn ein Programm nicht freigegeben ist.
+- **Einrichteblatt:** Nullpunkt, Spannmittel, Rohteil, Bemerkungen, Fotos (werden in die Programmverwaltung kopiert, Original bleibt unverändert) und Rüstliste mit Ø, L, Halter und Standzeit. „Drucken (HTML)“ öffnet das Blatt im Browser.
+- **Versionsvergleich:** Frühere Version und aktueller Stand nebeneinander, entfernte Zeilen rot, neue/geänderte grün.
+- **Meldung am Ende:** Nach Nachladebetrieb (und Übertragungen über 60 s) erscheint eine Meldung mit Ergebnis und Laufzeit, das Fenster blinkt in der Taskleiste (abschaltbar).
+- **Datensicherung:** Menü Datei → „Datensicherung erstellen …“ schreibt den ganzen Datenordner als ZIP (z. B. auf USB-Stick oder NAS); „… wiederherstellen“ prüft die Datei, sichert vorher den aktuellen Stand und beendet DeckelLink danach.
+
 ## [Rust 0.9.0-alpha.3] – 2026-11-28
 
 ### Neu (Rust): Werkzeugverwaltung mit 3D-Darstellung und SK40-Haltern
