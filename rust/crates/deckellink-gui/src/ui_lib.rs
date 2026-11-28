@@ -6,9 +6,9 @@ use deckellink_core::library::EntryKind;
 use deckellink_core::tooldb::PLACEHOLDERS;
 
 use crate::app::{Action, DeckelApp};
-use crate::lib_app::{tool_check_text, LibAction, LibTab, TOOL_COLUMNS};
+use crate::lib_app::{tool_check_text, LibAction, TOOL_COLUMNS};
 use crate::logic::format_bytes;
-use crate::theme::{message, mono_bold, screen_box, screen_key, Tone, DIM, GREEN, ORANGE, SCREEN_FIELD, TEXT, YELLOW};
+use crate::theme::{message, mono_bold, screen_box, screen_key, Tone, DIM, GREEN, ORANGE, TEXT, YELLOW};
 
 fn lib(app: &mut DeckelApp, action: LibAction) {
     app.push(Action::Lib(action));
@@ -24,22 +24,12 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
         .color(DIM),
     );
     ui.add_space(6.0);
-    ui.horizontal(|ui| {
-        for (tab, label) in [(LibTab::Programs, "PROGRAMME"), (LibTab::Tools, "WERKZEUGE")] {
-            let selected = app.lib.tab() == tab;
-            let button =
-                egui::Button::new(RichText::new(label).monospace().color(if selected { Color32::BLACK } else { TEXT }))
-                    .fill(if selected { YELLOW } else { SCREEN_FIELD });
-            if ui.add(button).clicked() {
-                lib(app, LibAction::Tab(tab));
-            }
-        }
-    });
-    ui.add_space(6.0);
-    match app.lib.tab() {
-        LibTab::Programs => programs(app, ui),
-        LibTab::Tools => tools(app, ui),
-    }
+    programs(app, ui);
+}
+
+/// Page "Werkzeuge": tool table and tool file template.
+pub fn tools_page(app: &mut DeckelApp, ui: &mut Ui) {
+    tools(app, ui);
 }
 
 fn status_line(ui: &mut Ui, status: &Option<(bool, String)>) {

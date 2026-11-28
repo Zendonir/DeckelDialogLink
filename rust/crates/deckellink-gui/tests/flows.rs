@@ -345,6 +345,9 @@ fn commissioning_marks_verified_copy() {
 #[test]
 fn softkeys_via_function_keys() {
     let mut h = Harness::new("softkeys");
+    // the program management is the start page
+    assert_eq!(h.app.page, Page::Library);
+    h.act(Action::Navigate(Page::Transfer));
     // F5 SENDEN is locked without a file: nothing happens
     h.press(egui::Key::F5);
     assert!(h.app.dialog.is_none());
@@ -374,7 +377,8 @@ fn softkeys_via_function_keys() {
     let mut output = h.ctx.run_ui(input, |u| ui::show(app, u));
     output.textures_delta.clear();
     h.app.update();
-    assert_eq!(h.app.page, Page::Diagnostics);
+    assert_eq!(h.app.page, Page::Troubleshoot);
+    h.act(Action::Navigate(Page::Diagnostics));
     // Diagnostics F2 runs the loopback test in simulation
     h.press(egui::Key::F2);
     h.wait_idle();
@@ -504,4 +508,41 @@ fn simulator_follows_a_running_transfer() {
     assert!(h.app.sim.mode_flags().iter().any(|f| f.starts_with("ÜBERTRAGEN BIS ZEILE")));
     // following never starts the test run
     assert!(!h.app.sim.running);
+}
+
+#[test]
+fn received_program_lands_in_program_management_and_guide_works() {
+    use deckellink_gui::help_app::{HelpAction, HelpTab};
+    let mut h = Harness::new("received-library");
+    h.app.config.simulation_scenario = "receive_ok".into();
+    h.act(Action::StartReceive);
+    h.wait_idle();
+    let summary = h.app.receive_summary.clone().unwrap();
+    let id = summary.library_id.expect("received program in the program management");
+    let entry = h.app.library.get(&id).unwrap();
+    assert!(entry.source.starts_with("Empfangen"));
+    assert_eq!(std::fs::read(&entry.path).unwrap(), std::fs::read(summary.stored_path.unwrap()).unwrap());
+    // guided troubleshooting: answer path and jump to a page
+    h.act(Action::Navigate(Page::Troubleshoot));
+    h.act(Action::Help(HelpAction::Answer("send_hang")));
+    h.act(Action::Help(HelpAction::Answer("sol_start_cnc")));
+    assert_eq!(h.app.help.current(), "sol_start_cnc");
+    h.act(Action::Help(HelpAction::Back));
+    assert_eq!(h.app.help.current(), "send_hang");
+    h.act(Action::Help(HelpAction::Restart));
+    h.act(Action::Help(HelpAction::Jump(deckellink_core::troubleshoot::GuideAction::Diagnostics)));
+    h.frame();
+    assert_eq!(h.app.page, Page::Diagnostics);
+    // own message table: add, save, reload
+    h.act(Action::Navigate(Page::Troubleshoot));
+    h.act(Action::Help(HelpAction::Tab(HelpTab::Messages)));
+    h.act(Action::Help(HelpAction::MessageAdd));
+    h.app.help.rows[0].number = "42".into();
+    h.app.help.rows[0].text = "Testmeldung".into();
+    h.act(Action::Help(HelpAction::MessageSave));
+    assert!(h.app.help.status.as_ref().is_some_and(|s| s.0), "{:?}", h.app.help.status);
+    h.app.load_machine_messages();
+    assert_eq!(h.app.help.rows.len(), 1);
+    h.app.help.query = "test".into();
+    assert_eq!(h.app.help.visible_rows(), [0]);
 }

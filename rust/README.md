@@ -31,6 +31,8 @@ rust/
     appdata.rs              Datenordner, settings.json und Empfangsarchiv (kompatibel zur Python-Version)
     scenarios.rs            Simulationsszenarien (gleiche IDs und Texte wie Python)
     library.rs              Programmverwaltung (Versionen, Papierkorb; gleiches Ordnerformat wie Python)
+    machine_messages.rs     eigene Tabelle der Steuerungsmeldungen (Fehlerhilfe)
+    troubleshoot.rs         geführte Störungssuche (Entscheidungsbaum)
     tooldb.rs               Werkzeugtabelle tools.json, Prüfung, Werkzeugdatei aus Vorlage (nicht verifiziert)
     sim/                    DIALOG-11-Simulator: Syntax, Rechenausdrücke, Geometrie, Interpreter,
                             Zyklen G81-G89, Wiedergabe, Menübaum, Befehlsübersicht
@@ -91,7 +93,9 @@ Außerdem enthält die Oberfläche:
   - Testlauf mit Zyklus-Start/-Stopp, Einzelsatz, Tempo und Zeitleiste; Handfahren und FAHREN nur im Simulator; Editieren mit DIA-Eingabe, Suchen, Ersetzen, Kopieren, Schieben.
   - Rein offline: kein Port, keine Übertragung. Die Originaldatei wird nie verändert; „Als neue Datei“ legt nur neue Dateien an.
 
-- **Programmverwaltung** (Seitentaste 9):
+- **Aufbau:** Seitentasten 1 Programmverwaltung (Startseite), 2 Werkzeuge, 3 Übertragen (Senden, Nachladebetrieb), 4 Empfangen, 5 Maschinenparameter, 6 Fehlerhilfe, 7 Einstellungen, 8 Protokoll; Hilfsfunktionen Simulator, Terminal, Diagnose, Empfangsarchiv, Help, Inbetriebnahme. Empfangene Programme landen automatisch auch in der Programmverwaltung.
+- **Fehlerhilfe** (Seite 6): geführte Störungssuche (Entscheidungsbaum `troubleshoot.rs`) und eigene Tabelle der Steuerungsmeldungen (`machine_messages.json`, startet leer – keine erfundenen Herstellerangaben).
+- **Programmverwaltung** (Seitentaste 1):
   - Programme, Makros und Werkzeugdateien importieren; jede Änderung legt eine neue Version an, Löschen verschiebt in den Papierkorb (`library/deleted`).
   - Angaben (Name, Art, Nummer, Beschreibung), Vorschau, Werkzeugprüfung gegen die Werkzeugtabelle, frühere Versionen wiederherstellen.
   - „Zum Senden laden“ und „Nachladebetrieb“ laden nur auf die Seite Übertragen; gesendet wird erst nach der Bestätigung. Werkzeugdateien bekommen dort einen deutlichen Warnhinweis.

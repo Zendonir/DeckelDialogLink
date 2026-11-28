@@ -38,16 +38,25 @@ sicher angehalten. Halten Sie die Maschine bei Störungen an der Steuerung an. D
 Nachladebetriebs nicht in den Energiesparmodus wechseln.";
 
 /// Pages reachable via the numbered keys (order of the Python version).
-pub const NAV_PAGES: [Page; 9] = [
+pub const NAV_PAGES: [Page; 8] = [
+    Page::Library,
+    Page::Tools,
     Page::Transfer,
     Page::Receive,
-    Page::Programs,
     Page::Parameters,
-    Page::Terminal,
-    Page::Diagnostics,
+    Page::Troubleshoot,
     Page::Settings,
     Page::Log,
-    Page::Library,
+];
+
+/// Auxiliary functions below the page keys (label, page).
+pub const AUX_PAGES: [(&str, Page); 6] = [
+    ("SIMULATOR", Page::Simulator),
+    ("TERMINAL", Page::Terminal),
+    ("DIAGNOSE", Page::Diagnostics),
+    ("ARCHIV", Page::Programs),
+    ("HELP", Page::Help),
+    ("INBETRIEBN.", Page::Commissioning),
 ];
 
 pub fn status_color(kind: StatusKind) -> Color32 {
@@ -134,8 +143,8 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
                     enabled: idle,
                     style: KeyStyle::Normal,
                 }),
-                key("NC-\nPROGRAMME", Action::Navigate(Page::Programs), true),
-                None,
+                key("PROGRAMM-\nVERWALTUNG", Action::Navigate(Page::Library), true),
+                key("EMPFANGS-\nARCHIV", Action::Navigate(Page::Programs), true),
                 None,
                 None,
                 None,
@@ -221,7 +230,8 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
                 None,
             ]
         }
-        Page::Library => library_softkeys(app),
+        Page::Library | Page::Tools => library_softkeys(app),
+        Page::Troubleshoot => help_softkeys(app),
         Page::Simulator => {
             let mut keys: [Option<Softkey>; 8] = Default::default();
             if let Some(menu) = app.sim.menu() {
@@ -262,7 +272,7 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
 fn library_softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
     use crate::lib_app::{LibAction, LibTab};
     let idle = !app.busy();
-    match app.lib.tab() {
+    match if app.page == Page::Tools { LibTab::Tools } else { LibTab::Programs } {
         LibTab::Programs => {
             let entry = app.lib.selected_entry();
             let has = entry.is_some();
@@ -280,7 +290,7 @@ fn library_softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
                     None
                 },
                 key("PAPIER-\nKORB", Action::Lib(LibAction::RequestDelete), has),
-                key("WERK-\nZEUGE", Action::Lib(LibAction::Tab(LibTab::Tools)), true),
+                key("WERK-\nZEUGE", Action::Navigate(Page::Tools), true),
             ]
         }
         LibTab::Tools => [
@@ -291,7 +301,33 @@ fn library_softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
             key("WZ-DATEI\nERZEUGEN", Action::Lib(LibAction::ToolExport), app.lib.template.configured()),
             None,
             None,
-            key("PRO-\nGRAMME", Action::Lib(LibAction::Tab(LibTab::Programs)), true),
+            key("PRO-\nGRAMME", Action::Navigate(Page::Library), true),
+        ],
+    }
+}
+
+fn help_softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
+    use crate::help_app::{HelpAction, HelpTab};
+    match app.help.tab {
+        HelpTab::Guide => [
+            key("NEU\nBEGINNEN", Action::Help(HelpAction::Restart), app.help.path.len() > 1),
+            key("ZURÜCK", Action::Help(HelpAction::Back), app.help.path.len() > 1),
+            None,
+            None,
+            key("DIAGNOSE", Action::Navigate(Page::Diagnostics), true),
+            key("PROTOKOLL", Action::Navigate(Page::Log), true),
+            None,
+            key("STEUERUNGS-\nMELDUNGEN", Action::Help(HelpAction::Tab(HelpTab::Messages)), true),
+        ],
+        HelpTab::Messages => [
+            key("MELDUNG\nHINZUFÜGEN", Action::Help(HelpAction::MessageAdd), true),
+            key("SPEICHERN", Action::Help(HelpAction::MessageSave), app.help.dirty),
+            key("VERWERFEN", Action::Help(HelpAction::MessageReload), app.help.dirty),
+            None,
+            None,
+            None,
+            None,
+            key("STÖRUNGS-\nSUCHE", Action::Help(HelpAction::Tab(HelpTab::Guide)), true),
         ],
     }
 }
@@ -572,30 +608,18 @@ fn navigation(app: &mut DeckelApp, ui: &mut Ui) {
         ui.add_space(10.0);
         ui.label(RichText::new("HILFSFUNKTIONEN").size(11.0).color(HEADER_DIM).font(egui::FontId::proportional(11.0)));
     });
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.add_space(10.0);
-        let width = (ui.available_width() - 20.0) / 2.0;
-        if hardware_key(ui, Vec2::new(width, 34.0), "", "HELP", app.page == Page::Help, true, None).clicked() {
-            app.push(Action::Navigate(Page::Help));
-        }
-        if hardware_key(ui, Vec2::new(width, 34.0), "", "INBETRIEBN.", app.page == Page::Commissioning, true, None)
-            .clicked()
-        {
-            app.push(Action::Navigate(Page::Commissioning));
-        }
-    });
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.add_space(10.0);
-        let width = ui.available_width() - 10.0;
-        if hardware_key(ui, Vec2::new(width, 34.0), "", "DIALOG-11-SIMULATOR", app.page == Page::Simulator, true, None)
-            .on_hover_text("Grafische Offline-Simulation (keine Verbindung zur Maschine)")
-            .clicked()
-        {
-            app.push(Action::Navigate(Page::Simulator));
-        }
-    });
+    for pair in AUX_PAGES.chunks(2) {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(10.0);
+            let width = (ui.available_width() - 20.0) / 2.0;
+            for (label, page) in pair {
+                if hardware_key(ui, Vec2::new(width, 34.0), "", label, app.page == *page, true, None).clicked() {
+                    app.push(Action::Navigate(*page));
+                }
+            }
+        });
+    }
 }
 
 /// The dark display: mode line, page content.
@@ -645,6 +669,8 @@ fn screen(app: &mut DeckelApp, ui: &mut Ui) {
                     Page::Help => crate::ui_extra::help_page(app, ui),
                     Page::Simulator => {}
                     Page::Library => crate::ui_lib::page(app, ui),
+                    Page::Tools => crate::ui_lib::tools_page(app, ui),
+                    Page::Troubleshoot => crate::ui_help::page(app, ui),
                 }
             });
         });
@@ -854,6 +880,10 @@ fn receive_page(app: &mut DeckelApp, ui: &mut Ui) {
                     (
                         "Gespeichert",
                         summary.stored_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "-".into()),
+                    ),
+                    (
+                        "Programmverwaltung",
+                        summary.library_id.clone().map_or_else(|| "-".into(), |id| format!("übernommen als {id}")),
                     ),
                 ],
             );

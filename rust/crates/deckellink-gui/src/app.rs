@@ -48,10 +48,12 @@ pub enum Page {
     Help,
     Simulator,
     Library,
+    Tools,
+    Troubleshoot,
 }
 
 impl Page {
-    pub const ALL: [Page; 12] = [
+    pub const ALL: [Page; 14] = [
         Page::Transfer,
         Page::Receive,
         Page::Programs,
@@ -64,13 +66,15 @@ impl Page {
         Page::Help,
         Page::Simulator,
         Page::Library,
+        Page::Tools,
+        Page::Troubleshoot,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
             Page::Transfer => "Übertragen",
             Page::Receive => "Empfangen",
-            Page::Programs => "NC-Programme",
+            Page::Programs => "Empfangsarchiv",
             Page::Parameters => "Maschinenparameter",
             Page::Terminal => "Terminal",
             Page::Diagnostics => "Diagnose",
@@ -80,6 +84,8 @@ impl Page {
             Page::Help => "Hilfe",
             Page::Simulator => "DIALOG-11-Simulator",
             Page::Library => "Programmverwaltung",
+            Page::Tools => "Werkzeuge",
+            Page::Troubleshoot => "Fehlerhilfe",
         }
     }
 }
@@ -160,6 +166,8 @@ pub enum Action {
     SimulateProgram,
     /// Operation on the program management page.
     Lib(crate::lib_app::LibAction),
+    /// Operation on the troubleshooting page.
+    Help(crate::help_app::HelpAction),
 }
 
 /// Open modal dialog.
@@ -183,6 +191,8 @@ pub struct ReceiveSummary {
     pub complete: bool,
     pub notes: Vec<String>,
     pub findings: Vec<String>,
+    /// Entry in the program management created from the received program.
+    pub library_id: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -242,6 +252,8 @@ pub struct DeckelApp {
     /// Program being sent and payload line -> original line (simulator follow-up).
     pub sending_path: Option<PathBuf>,
     pub send_line_map: Vec<usize>,
+    pub help: crate::help_app::HelpState,
+    pub machine_messages: deckellink_core::machine_messages::MessageTable,
 }
 
 impl std::fmt::Debug for DeckelApp {
@@ -284,6 +296,10 @@ impl DeckelApp {
             &paths.root.join(deckellink_core::tooldb::TOOL_FILE),
             Some(&paths.backups),
         );
+        let machine_messages = deckellink_core::machine_messages::MessageTable::new(
+            &paths.root.join(deckellink_core::machine_messages::MESSAGES_FILE),
+            Some(&paths.backups),
+        );
         let mut app = Self {
             ctx,
             archive: Vec::new(),
@@ -291,7 +307,7 @@ impl DeckelApp {
             paths,
             store,
             profile,
-            page: Page::Transfer,
+            page: Page::Library,
             log,
             status: (StatusKind::Idle, "Bereit".into()),
             task: None,
@@ -321,11 +337,14 @@ impl DeckelApp {
             lib: crate::lib_app::LibState::default(),
             sending_path: None,
             send_line_map: Vec::new(),
+            help: crate::help_app::HelpState::default(),
+            machine_messages,
             config,
         };
         app.refresh_archive();
         app.refresh_library(None);
         app.load_tools();
+        app.load_machine_messages();
         app.refresh_parameter_sets();
         crate::theme::install(&app.ctx);
         app.apply_zoom();
@@ -425,7 +444,11 @@ impl DeckelApp {
                     self.sim.resimulate();
                 }
                 if page == Page::Library {
+                    self.lib.tab = Some(crate::lib_app::LibTab::Programs);
                     self.refresh_library(None);
+                }
+                if page == Page::Tools {
+                    self.lib.tab = Some(crate::lib_app::LibTab::Tools);
                 }
                 self.page = page;
             }
@@ -586,6 +609,7 @@ impl DeckelApp {
             Action::Sim(action) => self.handle_sim(action),
             Action::SimulateProgram => self.simulate_loaded_program(),
             Action::Lib(action) => self.handle_lib(action),
+            Action::Help(action) => self.handle_help(action),
             other => self.handle_extra(other),
         }
     }
@@ -884,6 +908,7 @@ impl DeckelApp {
             complete: false,
             notes: Vec::new(),
             findings: Vec::new(),
+            library_id: None,
         };
         if let Some(program) = &program {
             summary.complete = program.complete;
@@ -899,6 +924,7 @@ impl DeckelApp {
                     result.raw.len(),
                     stored.complete
                 ));
+                summary.library_id = self.library_import_received(&stored.nc_path, summary.complete);
                 summary.stored_path = Some(stored.nc_path);
             }
             Ok(None) => self.log.warn(format!("Keine Daten empfangen ({})", result.end_reason.label())),

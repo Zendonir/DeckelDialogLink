@@ -265,7 +265,10 @@ impl DeckelApp {
     pub(crate) fn handle_lib(&mut self, action: LibAction) {
         let now = self.now();
         match action {
-            LibAction::Tab(tab) => self.lib.tab = Some(tab),
+            LibAction::Tab(tab) => {
+                self.lib.tab = Some(tab);
+                self.page = if tab == LibTab::Tools { Page::Tools } else { Page::Library };
+            }
             LibAction::Refresh => self.refresh_library(None),
             LibAction::Select(id) => {
                 self.lib.selected = Some(id);
@@ -410,6 +413,32 @@ impl DeckelApp {
         }
     }
 
+    /// Received program: also store it in the program management (as a new entry; the file
+    /// in the receive archive stays as it is). Returns the new entry id.
+    pub(crate) fn library_import_received(&mut self, path: &Path, complete: bool) -> Option<String> {
+        let now = self.now();
+        let data = std::fs::read(path).ok().filter(|d| !d.is_empty())?;
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let source = format!("Empfangen {} ({})", now.format("%d.%m.%Y %H:%M"), self.port_label());
+        match self.library.import_bytes(&name, &data, None, &source, &now) {
+            Ok(entry) => {
+                let description = if complete { "" } else { "UNVOLLSTÄNDIG empfangen - vor dem Senden prüfen" };
+                let entry = if description.is_empty() {
+                    entry
+                } else {
+                    self.library.update_meta(&entry, &entry.name, entry.kind, "", description).unwrap_or(entry)
+                };
+                self.log.info(format!("Empfangenes Programm in die Programmverwaltung übernommen: {}", entry.id));
+                self.refresh_library(Some(entry.id.clone()));
+                Some(entry.id)
+            }
+            Err(err) => {
+                self.log.warn(format!("Programmverwaltung: Empfang nicht übernommen: {err}"));
+                None
+            }
+        }
+    }
+
     pub fn library_new_version(&mut self, entry: &LibraryEntry, path: &Path) -> bool {
         let now = self.now();
         let result = std::fs::read(path)
@@ -471,6 +500,7 @@ impl DeckelApp {
                 self.lib.tool_status =
                     Some((true, format!("Werkzeugdatei '{}' in der Programmverwaltung angelegt.", entry.name)));
                 self.lib.tab = Some(LibTab::Programs);
+                self.page = Page::Library;
                 self.refresh_library(Some(entry.id));
             }
             Err(err) => self.lib.tool_status = Some((false, err)),

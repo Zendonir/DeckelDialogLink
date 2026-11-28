@@ -2,6 +2,31 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.9.0-alpha.1] – 2026-11-28
+
+### Geändert (Rust): Programm- und Werkzeugverwaltung im Mittelpunkt
+- **Neue Seitentasten:**
+  - 1 Programmverwaltung (Startseite)
+  - 2 Werkzeuge (eigene Seite statt Reiter)
+  - 3 Übertragen (Senden und Nachladebetrieb)
+  - 4 Empfangen
+  - 5 Maschinenparameter
+  - 6 Fehlerhilfe
+  - 7 Einstellungen
+  - 8 Protokoll
+- **Hilfsfunktionen:** Simulator, Terminal, Diagnose, Empfangsarchiv, Help, Inbetriebnahme.
+- **Empfangene Programme** landen zusätzlich direkt in der Programmverwaltung, mit Herkunft „Empfangen <Datum> (<Port>)“. Unvollständige Empfänge sind dort gekennzeichnet. Die Datei im Empfangsarchiv bleibt unverändert.
+
+### Neu (Rust): Fehlerhilfe (Seite 6)
+- **Geführte Störungssuche:** Fragen mit Antworten führen zu einer Lösung mit konkreten Schritten und Sprüngen zur passenden Seite (Diagnose, Terminal, Einstellungen, Parameter, Protokoll).
+  - Abgedeckt sind Port, Senden, Zeitüberschreitung, verfälschte Zeichen, Empfangsende, Nachladebetrieb (LSV2), Maschinenparameter, Prüffehler und Steuerungsmeldungen.
+  - Die Inhalte beruhen auf `docs/TROUBLESHOOTING.md`.
+- **Steuerungsmeldungen:** eigene, durchsuchbare Tabelle (Nummer, Meldungstext, Ursache, Abhilfe, Bemerkung) in `machine_messages.json`, mit Sicherung vor jedem Speichern.
+  - Sie startet leer: Die Unterlagen enthalten keine Liste der DIALOG-11-Meldungen, und DeckelLink erfindet keine.
+
+### Entscheidung
+- Neue Funktionen entstehen nur noch in der Rust-Version; die Python-Version ist eingefroren und dient als Referenz für den gemeinsamen Kern.
+
 ## [Rust 0.8.0-alpha.11] – 2026-11-28
 
 ### Behoben (Release)

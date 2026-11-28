@@ -31,9 +31,11 @@ Diese Regeln gelten dauerhaft für alle Änderungen in diesem Repository.
 
 ## Rust-Neubau (`rust/`)
 - Vom Benutzer freigegeben (2026-11-26): schrittweiser Neubau in Rust für maximale Stabilität; die Python-Version bleibt bis zur Gleichwertigkeit bestehen. Alle Sicherheitsregeln oben gelten unverändert auch für Rust.
+- Vom Benutzer entschieden (2026-11-28): **Neue Funktionen nur noch in Rust.** Die Python-Version ist eingefroren und bleibt Referenz für den gemeinsamen Kern (NC-Prüfung, Übertragung, LSV2, Parameter, Diagnose, Simulator, Programmverwaltung). Fehlerkorrekturen im gemeinsamen Kern weiterhin in beiden Versionen.
+- Schwerpunkt der Anwendung: Programm- und Werkzeugverwaltung (Startseite), dazu Maschinenparameter, Fehlerhilfe (geführte Störungssuche, eigene Tabelle der Steuerungsmeldungen ohne erfundene Herstellerangaben) und Nachladebetrieb.
 - Kernbibliothek ohne `unsafe`, ohne `unwrap`/`expect`/`panic`/ungeprüfte Indizes (Workspace-Lints); Fehler als Werte mit deutscher Meldung.
 - Mitgelieferte Profile nur in `src/deckellink/resources/profiles/` pflegen (Rust bindet sie ein).
-- Verhalten muss mit Python übereinstimmen: `python tools/rust_parity.py` (nach `cargo build --release`) muss 0 Abweichungen melden.
+- Der gemeinsame Kern muss mit Python übereinstimmen: `python tools/rust_parity.py` (nach `cargo build --release`) muss 0 Abweichungen melden.
 - Vor Abschluss: `cd rust && cargo fmt --all --check && cargo clippy --all-targets -- -D warnings && cargo test --all`.
 
 ## Qualität – vor jedem Abschluss ausführen

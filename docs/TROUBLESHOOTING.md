@@ -1,5 +1,7 @@
 # Fehlersuche
 
+In der Rust-Version führt die Seite **6 Fehlerhilfe** mit Fragen Schritt für Schritt durch diese Fälle (geführte Störungssuche) und bietet eine eigene, durchsuchbare Tabelle für Meldungen der Steuerung (Nummer, Text, Ursache, Abhilfe). Die Tabelle startet leer, weil die vorliegenden Unterlagen keine Liste der DIALOG-11-Meldungen enthalten.
+
 Zu jedem Fehler zeigt DeckelLink eine verständliche Meldung mit möglichen Ursachen; die technischen Details sind einklappbar und stehen im Log (*Protokoll → Log-Ordner öffnen*).
 
 ## Port lässt sich nicht öffnen
