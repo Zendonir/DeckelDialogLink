@@ -9,7 +9,7 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 - **Werkzeugarten:** Schaftfräser, Radiusfräser (Kugel), Torusfräser, Fasenfräser, Planfräser/Messerkopf, Nutenfräser, T-Nutenfräser, Gewindefräser, Spiralbohrer, NC-Anbohrer/Zentrierer, Senker, Gewindebohrer, Reibahle, Ausdrehkopf.
   - Ältere Einträge wie „Fräser“, „Bohrer“ oder „Gewinde“ werden der passenden Art zugeordnet.
 - **3D-Ansicht:**
-  - Werkzeug im Halter als Drehkörper mit Licht und Schatten; Spannuten als Wendel, Gewinde als Ringe.
+  - Werkzeug im Halter als Drehkörper mit Licht und Schatten; Spannuten als Wendel, Gewinde als Ringe; Gewindefräser mit freigestelltem Hals.
   - Mit der Maus drehen, mit dem Mausrad zoomen, Doppelklick setzt die Ansicht zurück; „nur Werkzeug“ zeigt das Werkzeug ohne Halter größer.
   - Maßlinien für Ausspannlänge A, Auskragung, Schneidenlänge, Gesamtlänge L und Durchmesser.
 - **Werkzeugdaten:** Durchmesser, Schaft-Ø, Schneidenlänge, Auskraglänge, Eckenradius, Spitzenwinkel, Schneiden, F, S, Länge L und Bemerkung.

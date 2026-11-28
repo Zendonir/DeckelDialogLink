@@ -225,7 +225,19 @@ pub fn tool_profile(kind: ToolKind, g: &ToolGeometry) -> Vec<(ProfilePoint, Part
             }
             push(length, 0.0, Part::Cutting);
         }
-        ToolKind::Tap | ToolKind::Reamer | ToolKind::ThreadMill => {
+        ToolKind::ThreadMill => {
+            // thread milling head with a relieved neck above it, flat end
+            let neck = (r * 0.65).min(shank).max(0.3);
+            let neck_start = (cut_start - (r * 4.0).min(cut_start * 0.6)).max(0.0);
+            push(neck_start, shank, Part::Shank);
+            push(neck_start, neck, Part::Shank);
+            push(cut_start, neck, Part::Shank);
+            push(cut_start, r, Part::Cutting);
+            push(length - r * 0.1, r, Part::Cutting);
+            push(length, r * 0.85, Part::Cutting);
+            push(length, 0.0, Part::Cutting);
+        }
+        ToolKind::Tap | ToolKind::Reamer => {
             let chamfer = (r * 0.4).min(cut * 0.2);
             push(cut_start, shank, Part::Shank);
             push(cut_start, r, Part::Cutting);
