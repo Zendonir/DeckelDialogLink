@@ -29,6 +29,7 @@ pub mod scenarios;
 pub mod sim;
 pub mod storage;
 pub mod tooldb;
+pub mod toolmodel;
 pub mod transfer;
 pub mod transport;
 pub mod troubleshoot;

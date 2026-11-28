@@ -6,9 +6,9 @@ use deckellink_core::library::EntryKind;
 use deckellink_core::tooldb::PLACEHOLDERS;
 
 use crate::app::{Action, DeckelApp};
-use crate::lib_app::{tool_check_text, LibAction, TOOL_COLUMNS};
+use crate::lib_app::{tool_check_text, LibAction};
 use crate::logic::format_bytes;
-use crate::theme::{message, mono_bold, screen_box, screen_key, Tone, DIM, GREEN, ORANGE, TEXT, YELLOW};
+use crate::theme::{message, screen_box, screen_key, Tone, DIM, GREEN, ORANGE, TEXT, YELLOW};
 
 fn lib(app: &mut DeckelApp, action: LibAction) {
     app.push(Action::Lib(action));
@@ -29,10 +29,11 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
 
 /// Page "Werkzeuge": tool table and tool file template.
 pub fn tools_page(app: &mut DeckelApp, ui: &mut Ui) {
-    tools(app, ui);
+    status_line(ui, &app.lib.tool_status.clone());
+    crate::ui_tools::page(app, ui);
 }
 
-fn status_line(ui: &mut Ui, status: &Option<(bool, String)>) {
+pub(crate) fn status_line(ui: &mut Ui, status: &Option<(bool, String)>) {
     if let Some((ok, text)) = status {
         message(ui, if *ok { Tone::Ok } else { Tone::Error }, text, |_| {});
     }
@@ -180,45 +181,8 @@ fn entry_detail(app: &mut DeckelApp, ui: &mut Ui) {
     });
 }
 
-fn tools(app: &mut DeckelApp, ui: &mut Ui) {
-    status_line(ui, &app.lib.tool_status.clone());
-    screen_box(ui, "Werkzeugtabelle", |ui| {
-        ui.label(
-            RichText::new(
-                "Werkzeugtabelle von DeckelLink. Sie wird vom Simulator (Radius = Ø/2) und für die Werkzeugprüfung der \
-                 Programme verwendet. Speichern legt vorher eine Sicherung an.",
-            )
-            .color(DIM),
-        );
-        let mut remove = None;
-        ScrollArea::horizontal().id_salt("tool-table").show(ui, |ui| {
-            egui::Grid::new("tool-grid").num_columns(TOOL_COLUMNS.len() + 1).spacing([6.0, 3.0]).show(ui, |ui| {
-                for title in TOOL_COLUMNS {
-                    ui.label(RichText::new(title).monospace().color(YELLOW));
-                }
-                ui.label("");
-                ui.end_row();
-                for (index, row) in app.lib.tool_rows.iter_mut().enumerate() {
-                    for (column, cell) in row.iter_mut().enumerate() {
-                        let width = match column {
-                            1 | 8 => 130.0,
-                            2 => 90.0,
-                            0 | 5 => 52.0,
-                            _ => 72.0,
-                        };
-                        ui.add_sized([width, 22.0], egui::TextEdit::singleline(cell).font(egui::TextStyle::Monospace));
-                    }
-                    if ui.add(screen_key("entf.")).clicked() {
-                        remove = Some(index);
-                    }
-                    ui.end_row();
-                }
-            });
-        });
-        if let Some(index) = remove {
-            lib(app, LibAction::ToolRemove(index));
-        }
-    });
+/// Tool file template (format of the control unknown, not verified).
+pub fn tool_template(app: &mut DeckelApp, ui: &mut Ui) {
     screen_box(ui, "Werkzeugdatei für die Steuerung (Vorlage, NICHT verifiziert)", |ui| {
         message(ui, Tone::Warn, "Format der DIALOG 11 nicht bekannt", |ui| {
             ui.label(format!(
@@ -252,13 +216,9 @@ fn tools(app: &mut DeckelApp, ui: &mut Ui) {
             ui.end_row();
         });
     });
-    ui.label(
-        mono_bold(
-            "F1 hinzufügen · F2 speichern · F3 verwerfen · F4 Vorlage speichern · F5 Werkzeugdatei erzeugen",
-            12.0,
-        )
-        .color(DIM),
-    );
+    if ui.add(screen_key("Vorlage speichern")).clicked() {
+        lib(app, LibAction::TemplateSave);
+    }
 }
 
 /// Confirmation before moving an entry into the recycle bin.

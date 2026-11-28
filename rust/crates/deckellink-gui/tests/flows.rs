@@ -10,6 +10,7 @@ use deckellink_core::parameters::{sample_parameters, WRITE_CONFIRMATION_PHRASE};
 use deckellink_core::profile::{builtin_profiles, profile_to_json};
 use deckellink_core::transfer::{ReceiveState, SendState};
 use deckellink_gui::app::{Action, DeckelApp, Dialog, Page};
+use deckellink_gui::tool_app::ToolAction;
 use deckellink_gui::ui;
 
 struct Harness {
@@ -447,9 +448,9 @@ fn library_import_versions_send_tools_and_trash() {
     assert_eq!(h.app.library.get("TEIL_7").unwrap().tools, ["T4"]);
     // tools: T4 missing -> add, save; template export creates a tool file entry
     h.act(Action::Lib(LibAction::Tab(LibTab::Tools)));
-    h.act(Action::Lib(LibAction::ToolAdd));
-    h.app.lib.tool_rows[0][0] = "4".into();
-    h.act(Action::Lib(LibAction::ToolSave));
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Add)));
+    h.app.lib.tools[0].number = 4;
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Save)));
     assert!(h.app.lib.tool_status.as_ref().is_some_and(|s| s.0), "{:?}", h.app.lib.tool_status);
     assert!(h.app.tool_db.path.is_file());
     h.app.lib.template.line = "T{T} R{R}".into();
@@ -585,4 +586,48 @@ fn drip_feed_runtime_live_view_and_learning() {
         // run time box and live view draw
         h.frame();
     }
+}
+
+#[test]
+fn tool_management_with_holders_and_3d_view() {
+    use deckellink_core::toolmodel::ToolKind;
+    use deckellink_gui::lib_app::LibAction;
+    use deckellink_gui::tool_app::ToolsView;
+    let mut h = Harness::new("tools3d");
+    h.act(Action::Navigate(Page::Tools));
+    // holder templates are shown until saved
+    assert!(h.app.holder_table.templates && h.app.lib.holders.len() >= 10);
+    h.act(Action::Lib(LibAction::Tool(ToolAction::View(ToolsView::Holders))));
+    h.app.lib.holders[0].gauge_length = 72.0;
+    h.act(Action::Lib(LibAction::Tool(ToolAction::HolderSave)));
+    assert!(h.app.holder_table.path.is_file() && !h.app.holder_table.templates);
+    // new tool gets the first holder; kind, geometry and length from A + stick-out
+    h.act(Action::Lib(LibAction::Tool(ToolAction::View(ToolsView::Tools))));
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Add)));
+    assert!(h.app.tools_dirty());
+    {
+        let tool = &mut h.app.lib.tools[0];
+        assert_eq!(tool.holder_id, h.app.lib.holders[0].id);
+        tool.kind = ToolKind::Drill.label().into();
+        tool.stick_out = 90.0;
+    }
+    h.act(Action::Lib(LibAction::Tool(ToolAction::LengthFromHolder)));
+    assert!((h.app.lib.tools[0].length - 162.0).abs() < 1e-9);
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Copy)));
+    assert_eq!(h.app.lib.tools.len(), 2);
+    assert_eq!(h.app.lib.tools[1].number, 2);
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Save)));
+    assert!(h.app.lib.tool_status.as_ref().is_some_and(|s| s.0), "{:?}", h.app.lib.tool_status);
+    assert!(!h.app.tools_dirty());
+    // geometry survives reloading; all kinds draw without panicking
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Reload)));
+    assert!((h.app.lib.tools[1].stick_out - 90.0).abs() < 1e-9);
+    for kind in ToolKind::ALL {
+        h.app.lib.tools[0].kind = kind.label().into();
+        h.frame();
+    }
+    h.app.lib.view3d.tool_only = true;
+    h.frame();
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Remove)));
+    assert_eq!(h.app.lib.tools.len(), 1);
 }

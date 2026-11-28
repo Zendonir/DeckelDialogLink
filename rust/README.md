@@ -35,6 +35,7 @@ rust/
     machine_messages.rs     eigene Tabelle der Steuerungsmeldungen (Fehlerhilfe)
     troubleshoot.rs         geführte Störungssuche (Entscheidungsbaum)
     tooldb.rs               Werkzeugtabelle tools.json, Prüfung, Werkzeugdatei aus Vorlage (nicht verifiziert)
+    toolmodel.rs            Werkzeugarten, SK40-Halter (holders.json, Vorlagen), Profile für die 3D-Ansicht
     sim/                    DIALOG-11-Simulator: Syntax, Rechenausdrücke, Geometrie, Interpreter,
                             Zyklen G81-G89, Wiedergabe, Menübaum, Befehlsübersicht
   crates/deckellink-cli/    Kommandozeile
@@ -102,6 +103,7 @@ Außerdem enthält die Oberfläche:
   - „Zum Senden laden“ und „Nachladebetrieb“ laden nur auf die Seite Übertragen; gesendet wird erst nach der Bestätigung. Werkzeugdateien bekommen dort einen deutlichen Warnhinweis.
   - „Im Simulator ansehen/bearbeiten“; bearbeitete Programme werden als neue Version gespeichert.
 - **Werkzeugtabelle** (`tools.json`, Sicherung vor jedem Speichern) für Simulator und Werkzeugprüfung; Werkzeugdatei nur aus einer selbst eingerichteten Vorlage (Format der DIALOG 11 nicht verifiziert).
+- **Werkzeugverwaltung mit 3D-Ansicht:** Liste, Eingabemaske und drehbare 3D-Darstellung des Werkzeugs im SK40-Halter mit Maßlinien und berechneten Daten (L = A + Auskraglänge, vc, fz). 14 Werkzeugarten; 14 SK40-Haltervorlagen in `holders.json`, frei anpassbar (nur der Steilkegel ist genormt, übrige Maße typische Werte, Darstellung schematisch).
 - **Windows-Installer** `installer/deckellink-rust.iss` (siehe `docs/INSTALLATION.md`), Selbsttest `deckellink --smoke-test`.
 
 - **Nachladebetrieb live:** Die Seite Übertragen zeigt das ganze Programm mit dem zuletzt angeforderten Satz und der Werkzeugbahn (Übertragungsstand, nicht Maschinenposition), dazu die Laufzeit (verstrichen, voraussichtlich gesamt/noch, am Ende tatsächlich und Abweichung). Die Schätzung lernt aus jedem vollständigen Lauf (`runtime.rs`, `runtime_history.json`; Median-Faktor, Simulation und Realbetrieb getrennt).

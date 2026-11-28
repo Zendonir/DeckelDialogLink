@@ -27,6 +27,18 @@ Die Werkzeugtabelle (Nummer, Bezeichnung, Typ, Durchmesser, Länge, Schneiden, F
 - vom **Simulator** (Radius = Durchmesser/2 für Bahnkorrektur und Zyklen),
 - für die **Werkzeugprüfung** der Programme.
 
+### Werkzeugverwaltung mit 3D-Ansicht (Rust-Version)
+
+Die Seite **2 Werkzeuge** der Rust-Version zeigt links die Werkzeugliste, in der Mitte die Eingabemaske und rechts eine 3D-Ansicht mit den Werkzeugdaten.
+
+- **Werkzeugarten:** Schaftfräser, Radiusfräser (Kugel), Torusfräser, Fasenfräser, Planfräser/Messerkopf, Nutenfräser, T-Nutenfräser, Gewindefräser, Spiralbohrer, NC-Anbohrer/Zentrierer, Senker, Gewindebohrer, Reibahle, Ausdrehkopf.
+- **Zusätzliche Angaben:** Halter, Schaft-Ø, Schneidenlänge, Auskraglänge, Eckenradius (Torusfräser), Spitzenwinkel (Bohrer, Anbohrer, Senker, Fasenfräser).
+- **3D-Ansicht:** Ziehen dreht, das Mausrad zoomt, ein Doppelklick setzt die Ansicht zurück. „nur Werkzeug“ blendet den Halter aus. Maßlinien zeigen A, Auskragung, Schneidenlänge, L und Ø.
+- **Berechnet:** L = A + Auskraglänge (Taste neben dem Feld *Länge L* übernimmt den Wert), Schnittgeschwindigkeit vc = π·D·S/1000, Vorschub je Schneide fz = F/(S·z).
+- Halter und Geometrie dienen nur der Darstellung. Werkzeugprüfung, Simulator und Werkzeugdatei nutzen weiterhin Nummer, Ø und L.
+
+**SK40-Halter** (Taste F7 *SK40-HALTER*): 14 Vorlagen (Spannzangenfutter, Weldon, Hydro-Dehnspannfutter, Schrumpffutter, Aufsteckfräserdorn, Bohrfutter, Gewindeschneidfutter). Mit F4 werden sie als eigene Haltertabelle `<Datenordner>/holders.json` gespeichert (vorher Sicherung). Genormt ist nur der Steilkegel SK40 (7:24, Nenndurchmesser 44,45 mm). Ausspannlänge A (Kegel-Messebene bis Stirnfläche), Körper- und Nasen-Ø der Vorlagen sind typische Werte – bitte an den eigenen Haltern nachmessen und anpassen. Die Darstellung ist schematisch.
+
 ## Werkzeugdaten an die Maschine
 
 > **Das Format, in dem die DIALOG 11 Werkzeugdaten ein- und ausgibt, ist nicht bekannt.** DeckelLink erfindet keines.

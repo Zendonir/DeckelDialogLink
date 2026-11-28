@@ -10,8 +10,6 @@ use serde_json::Value;
 
 use crate::app::{Action, DeckelApp, Dialog, Page};
 
-pub const TOOL_COLUMNS: [&str; 9] =
-    ["T-Nr.", "Bezeichnung", "Typ", "Ø mm", "Länge mm", "Schneiden", "F mm/min", "S 1/min", "Bemerkung"];
 pub const PREVIEW_LIMIT: usize = 100_000;
 const TEMPLATE_KEYS: [&str; 3] = ["tool_export_header", "tool_export_line", "tool_export_footer"];
 
@@ -20,9 +18,6 @@ pub enum LibTab {
     Programs,
     Tools,
 }
-
-/// Editable tool row (all columns as text).
-pub type ToolRow = [String; 9];
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum LibAction {
@@ -37,10 +32,7 @@ pub enum LibAction {
     ConfirmDelete,
     Send { drip_feed: bool },
     Simulate { edit: bool },
-    ToolAdd,
-    ToolRemove(usize),
-    ToolSave,
-    ToolReload,
+    Tool(crate::tool_app::ToolAction),
     TemplateSave,
     ToolExport,
 }
@@ -56,7 +48,13 @@ pub struct LibState {
     pub description: String,
     pub preview: String,
     pub versions: Vec<PathBuf>,
-    pub tool_rows: Vec<ToolRow>,
+    /// Edit buffer of the tool table and the holder table (saved explicitly).
+    pub tools: Vec<Tool>,
+    pub tool_selected: Option<usize>,
+    pub holders: Vec<deckellink_core::toolmodel::Holder>,
+    pub holder_selected: Option<usize>,
+    pub tools_view: crate::tool_app::ToolsView,
+    pub view3d: crate::ui_tool3d::View3d,
     pub template: ToolExportTemplate,
     pub status: Option<(bool, String)>,
     pub tool_status: Option<(bool, String)>,
@@ -71,68 +69,6 @@ impl LibState {
         let id = self.selected.as_deref()?;
         self.entries.iter().find(|e| e.id == id)
     }
-}
-
-pub fn tool_row(tool: &Tool) -> ToolRow {
-    let num = deckellink_core::sim::py_g;
-    [
-        tool.number.to_string(),
-        tool.name.clone(),
-        tool.kind.clone(),
-        num(tool.diameter),
-        num(tool.length),
-        tool.flutes.to_string(),
-        num(tool.feed),
-        num(tool.speed),
-        tool.note.clone(),
-    ]
-}
-
-fn parse_float(text: &str) -> Result<f64, String> {
-    let text = text.trim().replace(',', ".");
-    if text.is_empty() {
-        return Ok(0.0);
-    }
-    text.parse::<f64>().map_err(|_| format!("'{text}' ist keine Zahl"))
-}
-
-fn parse_int(text: &str) -> Result<i64, String> {
-    let text = text.trim();
-    if text.is_empty() {
-        return Ok(0);
-    }
-    text.parse::<i64>().map_err(|_| format!("'{text}' ist keine ganze Zahl"))
-}
-
-/// Tools of the table rows; `strict` reports the first invalid row.
-pub fn table_tools(rows: &[ToolRow], strict: bool) -> Result<Vec<Tool>, String> {
-    let mut tools = Vec::new();
-    for (index, row) in rows.iter().enumerate() {
-        let [number, name, kind, diameter, length, flutes, feed, speed, note] = row;
-        let parsed = (|| -> Result<Tool, String> {
-            let number = number.trim();
-            if number.is_empty() {
-                return Err("Werkzeugnummer fehlt".into());
-            }
-            Ok(Tool {
-                number: parse_int(number)?,
-                name: name.trim().to_string(),
-                kind: if kind.trim().is_empty() { "Fräser".into() } else { kind.trim().to_string() },
-                diameter: parse_float(diameter)?,
-                length: parse_float(length)?,
-                flutes: parse_int(flutes)?,
-                feed: parse_float(feed)?,
-                speed: parse_float(speed)?,
-                note: note.trim().to_string(),
-            })
-        })();
-        match parsed {
-            Ok(tool) => tools.push(tool),
-            Err(err) if strict => return Err(format!("Zeile {}: ungültiger Wert ({err})", index + 1)),
-            Err(_) => {}
-        }
-    }
-    Ok(tools)
 }
 
 /// Tool check text of an entry (as in the Python version).
@@ -157,7 +93,7 @@ pub fn tool_check_text(entry: &LibraryEntry, tools: &[Tool]) -> (bool, String) {
 }
 
 impl DeckelApp {
-    fn now(&self) -> chrono::DateTime<chrono::FixedOffset> {
+    pub(crate) fn now(&self) -> chrono::DateTime<chrono::FixedOffset> {
         SystemClock::default().now()
     }
 
@@ -199,7 +135,10 @@ impl DeckelApp {
 
     pub fn load_tools(&mut self) {
         self.tool_db.load();
-        self.lib.tool_rows = self.tool_db.tools.iter().map(tool_row).collect();
+        self.lib.tools = self.tool_db.tools.clone();
+        self.lib.tool_selected =
+            self.lib.tool_selected.filter(|i| *i < self.lib.tools.len()).or((!self.lib.tools.is_empty()).then_some(0));
+        self.load_holders();
         let count = self.tool_db.tools.len();
         let mut text =
             if count > 0 { format!("{count} Werkzeug(e) geladen.") } else { "Noch keine Werkzeuge angelegt.".into() };
@@ -362,29 +301,7 @@ impl DeckelApp {
                     Err(err) => self.lib.status = Some((false, format!("Datei nicht lesbar: {err}"))),
                 }
             }
-            LibAction::ToolAdd => {
-                let numbers: Vec<i64> =
-                    table_tools(&self.lib.tool_rows, false).unwrap_or_default().iter().map(|t| t.number).collect();
-                let number = (1..10_000).find(|n| !numbers.contains(n)).unwrap_or(1);
-                self.lib.tool_rows.push(tool_row(&Tool::new(number)));
-            }
-            LibAction::ToolRemove(index) => {
-                if index < self.lib.tool_rows.len() {
-                    self.lib.tool_rows.remove(index);
-                }
-            }
-            LibAction::ToolSave => {
-                let result = table_tools(&self.lib.tool_rows, true)
-                    .and_then(|tools| self.tool_db.save(&tools, &now).map_err(|e| e.0));
-                self.lib.tool_status = Some(match result {
-                    Ok(()) => (true, format!("{} Werkzeug(e) gespeichert.", self.tool_db.tools.len())),
-                    Err(err) => (false, format!("Nicht gespeichert: {err}")),
-                });
-                if self.lib.tool_status.as_ref().is_some_and(|s| s.0) {
-                    self.lib.tool_rows = self.tool_db.tools.iter().map(tool_row).collect();
-                }
-            }
-            LibAction::ToolReload => self.load_tools(),
+            LibAction::Tool(action) => self.handle_tool(action),
             LibAction::TemplateSave => {
                 let template = self.lib.template.clone();
                 for (key, value) in TEMPLATE_KEYS.iter().zip([template.header, template.line, template.footer]) {
@@ -477,8 +394,8 @@ impl DeckelApp {
 
     fn export_tool_file(&mut self) {
         let now = self.now();
-        let result = table_tools(&self.lib.tool_rows, true)
-            .and_then(|tools| export_tool_file(&tools, &self.lib.template).map_err(|e| e.0))
+        let result = export_tool_file(&self.lib.tools, &self.lib.template)
+            .map_err(|e| e.0)
             .and_then(|data| {
                 self.library
                     .import_bytes(
@@ -505,25 +422,5 @@ impl DeckelApp {
             }
             Err(err) => self.lib.tool_status = Some((false, err)),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn table_rows_parse_and_report() {
-        let rows = vec![tool_row(&Tool::new(3)), {
-            let mut row = tool_row(&Tool::new(4));
-            row[3] = "8,5".into();
-            row
-        }];
-        let tools = table_tools(&rows, true).unwrap();
-        assert!((tools[1].diameter - 8.5).abs() < 1e-12);
-        let mut bad = rows.clone();
-        bad[0][3] = "x".into();
-        assert_eq!(table_tools(&bad, true).unwrap_err(), "Zeile 1: ungültiger Wert ('x' ist keine Zahl)");
-        assert_eq!(table_tools(&bad, false).unwrap().len(), 1);
     }
 }

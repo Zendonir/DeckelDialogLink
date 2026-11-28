@@ -2,6 +2,24 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.9.0-alpha.3] – 2026-11-28
+
+### Neu (Rust): Werkzeugverwaltung mit 3D-Darstellung und SK40-Haltern
+- **Seite Werkzeuge neu aufgebaut:** Werkzeugliste, Eingabemaske und 3D-Ansicht nebeneinander (für Full HD ausgelegt).
+- **Werkzeugarten:** Schaftfräser, Radiusfräser (Kugel), Torusfräser, Fasenfräser, Planfräser/Messerkopf, Nutenfräser, T-Nutenfräser, Gewindefräser, Spiralbohrer, NC-Anbohrer/Zentrierer, Senker, Gewindebohrer, Reibahle, Ausdrehkopf.
+  - Ältere Einträge wie „Fräser“, „Bohrer“ oder „Gewinde“ werden der passenden Art zugeordnet.
+- **3D-Ansicht:**
+  - Werkzeug im Halter als Drehkörper mit Licht und Schatten; Spannuten als Wendel, Gewinde als Ringe.
+  - Mit der Maus drehen, mit dem Mausrad zoomen, Doppelklick setzt die Ansicht zurück; „nur Werkzeug“ zeigt das Werkzeug ohne Halter größer.
+  - Maßlinien für Ausspannlänge A, Auskragung, Schneidenlänge, Gesamtlänge L und Durchmesser.
+- **Werkzeugdaten:** Durchmesser, Schaft-Ø, Schneidenlänge, Auskraglänge, Eckenradius, Spitzenwinkel, Schneiden, F, S, Länge L und Bemerkung.
+  - Berechnet werden L aus A + Auskraglänge (mit Taste zum Übernehmen), Schnittgeschwindigkeit vc und Vorschub je Schneide fz.
+  - Hinweise bei fehlendem Halter, zu langer Schneide oder abweichender Länge.
+- **SK40-Halter:** 14 Vorlagen (Spannzangenfutter ER25/ER32/ER40, Weldon Ø6–32, Hydro-Dehnspannfutter, Schrumpffutter, Aufsteckfräserdorn Ø22/27, Bohrfutter, Gewindeschneidfutter).
+  - Eigene Haltertabelle `holders.json` mit Sicherung vor jedem Speichern; Halter anlegen, kopieren, ändern und entfernen.
+  - Genormt ist nur der Steilkegel (7:24, 44,45 mm). Alle übrigen Maße sind typische Werte zum Anpassen; die Darstellung ist schematisch.
+- Halter und Geometrie dienen nur der Darstellung in DeckelLink. Werkzeugprüfung, Simulator und Werkzeugdatei verwenden wie bisher Nummer, Ø und L.
+
 ## [Rust 0.9.0-alpha.2] – 2026-11-28
 
 ### Neu (Rust): Nachladebetrieb live und Laufzeiterfassung

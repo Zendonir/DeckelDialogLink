@@ -293,16 +293,38 @@ fn library_softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
                 key("WERK-\nZEUGE", Action::Navigate(Page::Tools), true),
             ]
         }
-        LibTab::Tools => [
-            key("WERKZEUG\nHINZUFÜGEN", Action::Lib(LibAction::ToolAdd), true),
-            key("SPEICHERN", Action::Lib(LibAction::ToolSave), true),
-            key("VERWERFEN", Action::Lib(LibAction::ToolReload), true),
-            key("VORLAGE\nSPEICHERN", Action::Lib(LibAction::TemplateSave), true),
-            key("WZ-DATEI\nERZEUGEN", Action::Lib(LibAction::ToolExport), app.lib.template.configured()),
-            None,
-            None,
-            key("PRO-\nGRAMME", Action::Navigate(Page::Library), true),
-        ],
+        LibTab::Tools => {
+            use crate::tool_app::{ToolAction, ToolsView};
+            let t = |a: ToolAction| Action::Lib(LibAction::Tool(a));
+            match app.lib.tools_view {
+                ToolsView::Tools => {
+                    let has = app.lib.tool_selected.is_some();
+                    [
+                        key("WERKZEUG\nNEU", t(ToolAction::Add), true),
+                        key("KOPIEREN", t(ToolAction::Copy), has),
+                        key("ENTFERNEN", t(ToolAction::Remove), has),
+                        key("SPEICHERN", t(ToolAction::Save), app.tools_dirty()),
+                        key("VERWERFEN", t(ToolAction::Reload), app.tools_dirty()),
+                        key("WZ-DATEI\nERZEUGEN", Action::Lib(LibAction::ToolExport), app.lib.template.configured()),
+                        key("SK40-\nHALTER", t(ToolAction::View(ToolsView::Holders)), true),
+                        key("PRO-\nGRAMME", Action::Navigate(Page::Library), true),
+                    ]
+                }
+                ToolsView::Holders => {
+                    let has = app.lib.holder_selected.is_some();
+                    [
+                        key("HALTER\nNEU", t(ToolAction::HolderAdd), true),
+                        key("KOPIEREN", t(ToolAction::HolderCopy), has),
+                        key("ENTFERNEN", t(ToolAction::HolderRemove), has),
+                        key("SPEICHERN", t(ToolAction::HolderSave), app.holders_dirty() || app.holder_table.templates),
+                        key("VERWERFEN", t(ToolAction::HolderReload), app.holders_dirty()),
+                        None,
+                        key("WERK-\nZEUGE", t(ToolAction::View(ToolsView::Tools)), true),
+                        key("PRO-\nGRAMME", Action::Navigate(Page::Library), true),
+                    ]
+                }
+            }
+        }
     }
 }
 

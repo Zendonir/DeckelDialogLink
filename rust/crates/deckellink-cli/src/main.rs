@@ -310,6 +310,7 @@ fn lib_json(args: &[String]) -> Result<ExitCode, String> {
             feed: f64_of(t, "feed"),
             speed: f64_of(t, "speed"),
             note: str_of(t, "note"),
+            ..Tool::new(i64_of(t, "number"))
         })
         .collect();
     let template = ToolExportTemplate {

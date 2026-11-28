@@ -70,6 +70,14 @@ pub struct Tool {
     pub feed: f64,
     pub speed: f64,
     pub note: String,
+    /// Holder id (holder table), empty = none. Geometry for the 3D display (mm, degrees);
+    /// only used by DeckelLink, not part of the tool file for the machine.
+    pub holder_id: String,
+    pub shank_d: f64,
+    pub cut_length: f64,
+    pub stick_out: f64,
+    pub corner_radius: f64,
+    pub tip_angle: f64,
 }
 
 impl Tool {
@@ -84,6 +92,12 @@ impl Tool {
             feed: 0.0,
             speed: 0.0,
             note: String::new(),
+            holder_id: String::new(),
+            shank_d: 10.0,
+            cut_length: 22.0,
+            stick_out: 40.0,
+            corner_radius: 0.0,
+            tip_angle: 0.0,
         }
     }
 
@@ -120,6 +134,12 @@ impl Tool {
             "feed": self.feed,
             "speed": self.speed,
             "note": self.note,
+            "holder_id": self.holder_id,
+            "shank_d": self.shank_d,
+            "cut_length": self.cut_length,
+            "stick_out": self.stick_out,
+            "corner_radius": self.corner_radius,
+            "tip_angle": self.tip_angle,
         })
     }
 
@@ -155,6 +175,10 @@ impl Tool {
         };
         let number = int("number")?.ok_or_else(|| "Werkzeug ohne Nummer".to_string())?;
         let defaults = Tool::new(number);
+        // display geometry is optional and tolerant (unreadable values fall back)
+        let geometry = |key: &str, default: f64| -> f64 {
+            float(key).ok().flatten().filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default)
+        };
         Ok(Tool {
             number,
             name: text("name").unwrap_or(defaults.name),
@@ -165,6 +189,12 @@ impl Tool {
             feed: float("feed")?.unwrap_or(defaults.feed),
             speed: float("speed")?.unwrap_or(defaults.speed),
             note: text("note").unwrap_or(defaults.note),
+            holder_id: text("holder_id").unwrap_or(defaults.holder_id),
+            shank_d: geometry("shank_d", defaults.shank_d),
+            cut_length: geometry("cut_length", defaults.cut_length),
+            stick_out: geometry("stick_out", defaults.stick_out),
+            corner_radius: geometry("corner_radius", defaults.corner_radius),
+            tip_angle: geometry("tip_angle", defaults.tip_angle),
         })
     }
 }

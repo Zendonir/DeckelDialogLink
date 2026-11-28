@@ -15,12 +15,15 @@ pub mod run_app;
 pub mod sim_app;
 pub mod smoke;
 pub mod theme;
+pub mod tool_app;
 pub mod ui;
 pub mod ui_extra;
 pub mod ui_help;
 pub mod ui_lib;
 pub mod ui_run;
 pub mod ui_sim;
+pub mod ui_tool3d;
+pub mod ui_tools;
 pub mod worker;
 
 use deckellink_core::appdata::AppPaths;

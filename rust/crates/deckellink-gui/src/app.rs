@@ -248,6 +248,7 @@ pub struct DeckelApp {
     pub sim: crate::sim_app::SimPage,
     pub library: deckellink_core::library::ProgramLibrary,
     pub tool_db: deckellink_core::tooldb::ToolDatabase,
+    pub holder_table: deckellink_core::toolmodel::HolderTable,
     pub lib: crate::lib_app::LibState,
     /// Program being sent and payload line -> original line (simulator follow-up).
     pub sending_path: Option<PathBuf>,
@@ -300,6 +301,10 @@ impl DeckelApp {
             &paths.root.join(deckellink_core::tooldb::TOOL_FILE),
             Some(&paths.backups),
         );
+        let holder_table = deckellink_core::toolmodel::HolderTable::new(
+            &paths.root.join(deckellink_core::toolmodel::HOLDERS_FILE),
+            Some(&paths.backups),
+        );
         let machine_messages = deckellink_core::machine_messages::MessageTable::new(
             &paths.root.join(deckellink_core::machine_messages::MESSAGES_FILE),
             Some(&paths.backups),
@@ -341,6 +346,7 @@ impl DeckelApp {
             sim: crate::sim_app::SimPage::default(),
             library,
             tool_db,
+            holder_table,
             lib: crate::lib_app::LibState::default(),
             sending_path: None,
             send_line_map: Vec::new(),
