@@ -24,6 +24,9 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 - **Steuerungsmeldungen:** eigene, durchsuchbare Tabelle (Nummer, Meldungstext, Ursache, Abhilfe, Bemerkung) in `machine_messages.json`, mit Sicherung vor jedem Speichern.
   - Sie startet leer: Die Unterlagen enthalten keine Liste der DIALOG-11-Meldungen, und DeckelLink erfindet keine.
 
+### Geändert (Rust): Bildschirm
+- Das Programm startet **maximiert** und ist auf **Full HD (1920 × 1080)** ausgelegt. Die Seiten nutzen die volle Breite. Die normale Fenstergröße beträgt 1600 × 900, die Mindestgröße 1024 × 700.
+
 ### Entscheidung
 - Neue Funktionen entstehen nur noch in der Rust-Version; die Python-Version ist eingefroren und dient als Referenz für den gemeinsamen Kern.
 

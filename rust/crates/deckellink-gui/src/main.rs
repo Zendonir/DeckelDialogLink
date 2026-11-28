@@ -37,8 +37,10 @@ fn main() -> ExitCode {
     }
     let viewport = egui::ViewportBuilder::default()
         .with_title("DeckelLink - DECKEL FP2A / DIALOG 11")
-        .with_inner_size([1200.0, 800.0])
-        .with_min_inner_size([900.0, 600.0]);
+        // laid out for Full HD; starts maximized, restored size fits 1920 x 1080 with taskbar
+        .with_inner_size([1600.0, 900.0])
+        .with_min_inner_size([1024.0, 700.0])
+        .with_maximized(true);
     let native = eframe::NativeOptions { viewport, ..eframe::NativeOptions::default() };
     let result = eframe::run_native(
         "DeckelLink",

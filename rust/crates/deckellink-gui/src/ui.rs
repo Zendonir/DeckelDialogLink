@@ -655,7 +655,8 @@ fn screen(app: &mut DeckelApp, ui: &mut Ui) {
             mode_line(ui, &path, &right);
             ui.add_space(8.0);
             ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                ui.set_max_width(ui.available_width().min(1200.0));
+                // Full HD: content uses the screen width (1920 px window minus key column)
+                ui.set_max_width(ui.available_width().min(1700.0));
                 match app.page {
                     Page::Transfer => transfer_page(app, ui),
                     Page::Receive => receive_page(app, ui),
