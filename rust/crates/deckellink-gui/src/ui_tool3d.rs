@@ -4,7 +4,7 @@
 
 use egui::{Color32, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2};
 
-use deckellink_core::toolmodel::{Part, ProfilePoint};
+use deckellink_core::toolmodel::{Part, ProfilePoint, ToolKind};
 
 use crate::theme::{DIM, SCREEN_LINE, TEXT, YELLOW};
 
@@ -25,6 +25,122 @@ impl Default for View3d {
     }
 }
 
+/// Chip pockets / flutes of the cutting part (cut into the solid of revolution).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CutterStyle {
+    Plain,
+    /// Solid cutters and drills: flutes as grooves along a helix (`lead` = axial length of
+    /// one turn, infinite for straight flutes).
+    Helical {
+        flutes: u32,
+        lead: f32,
+        depth: f32,
+    },
+    /// Taps and thread mills: thread rings plus straight flutes.
+    Threaded {
+        flutes: u32,
+        ring: f32,
+    },
+    /// Indexable cutters: deep chip pockets with an insert at the leading edge of each pocket;
+    /// inserts only below the axial position `zone_from`.
+    Inserts {
+        count: u32,
+        zone_from: f32,
+        depth: f32,
+    },
+}
+
+impl CutterStyle {
+    /// Style for a tool kind (`offset` = position of the holder nose face).
+    pub fn for_tool(kind: ToolKind, flutes: u32, diameter: f64, offset: f64, stick_out: f64, cut: f64) -> Self {
+        let tip = f(offset + stick_out.max(1.0));
+        let cut = f(cut.clamp(0.5, stick_out.max(1.0)));
+        // helix angle 30°: lead = π·D / tan(30°)
+        let lead = (f(diameter) * std::f32::consts::PI * 1.732).max(1.0);
+        if flutes == 0 {
+            return CutterStyle::Plain;
+        }
+        match kind {
+            ToolKind::EndMill | ToolKind::BallMill | ToolKind::TorusMill | ToolKind::SlotMill => {
+                CutterStyle::Helical { flutes, lead, depth: 0.26 }
+            }
+            ToolKind::Drill | ToolKind::CenterDrill => CutterStyle::Helical { flutes, lead, depth: 0.32 },
+            ToolKind::ChamferMill | ToolKind::Countersink | ToolKind::Reamer => {
+                CutterStyle::Helical { flutes, lead: f32::INFINITY, depth: 0.2 }
+            }
+            ToolKind::Tap | ToolKind::ThreadMill => {
+                CutterStyle::Threaded { flutes, ring: (f(diameter) * 0.15).max(0.5) }
+            }
+            ToolKind::FaceMill => CutterStyle::Inserts { count: flutes, zone_from: tip - cut * 0.3, depth: 0.36 },
+            ToolKind::TSlotMill => CutterStyle::Inserts { count: flutes, zone_from: tip - cut, depth: 0.22 },
+            ToolKind::BoringBar => CutterStyle::Inserts { count: 1, zone_from: tip - cut, depth: 0.0 },
+        }
+    }
+
+    /// Phase of the angle `t` (and axial position `a`) within one flute or pocket, 0..1.
+    fn phase(self, t: f32, a: f32) -> f32 {
+        #[allow(clippy::cast_precision_loss)]
+        let turn = |n: u32, lead: f32| {
+            let axial = if lead.is_finite() { a / lead } else { 0.0 };
+            ((t / std::f32::consts::TAU + axial) * n as f32).rem_euclid(1.0)
+        };
+        match self {
+            CutterStyle::Plain => 0.5,
+            CutterStyle::Helical { flutes, lead, .. } => turn(flutes, lead),
+            CutterStyle::Threaded { flutes, .. } => turn(flutes, f32::INFINITY),
+            CutterStyle::Inserts { count, .. } => turn(count, f32::INFINITY),
+        }
+    }
+
+    /// Radius envelope at `(t, a)` as a factor of the outer radius.
+    fn envelope(self, t: f32, a: f32) -> f32 {
+        let p = self.phase(t, a);
+        let groove = |width: f32, depth: f32| {
+            if p < width {
+                1.0 - depth * (std::f32::consts::PI * p / width).sin().max(0.0).sqrt()
+            } else {
+                1.0
+            }
+        };
+        match self {
+            CutterStyle::Plain => 1.0,
+            CutterStyle::Helical { depth, .. } => groove(0.38, depth),
+            CutterStyle::Threaded { ring, .. } => {
+                let thread = 1.0 - 0.07 * (0.5 + 0.5 * (std::f32::consts::TAU * a / ring).cos());
+                thread * groove(0.22, 0.3)
+            }
+            CutterStyle::Inserts { zone_from, depth, .. } => {
+                if p < 0.28 {
+                    groove(0.28, depth)
+                } else if p < 0.42 && a >= zone_from - 1e-3 {
+                    1.0
+                } else {
+                    0.92
+                }
+            }
+        }
+    }
+
+    /// Insert (cutting material) at this position of an indexable cutter.
+    fn insert_at(self, t: f32, a: f32) -> bool {
+        match self {
+            CutterStyle::Inserts { zone_from, .. } => {
+                let p = self.phase(t, a);
+                (0.28..0.42).contains(&p) && a >= zone_from - 1e-3
+            }
+            _ => true,
+        }
+    }
+
+    fn axial_pitch(self, radius: f64) -> Option<f64> {
+        match self {
+            CutterStyle::Helical { lead, .. } if lead.is_finite() => Some((radius * 0.35).max(0.4)),
+            CutterStyle::Threaded { ring, .. } => Some(f64::from(ring) / 4.0),
+            _ => None,
+        }
+    }
+}
+
 /// Body of revolution. Profile points `(z, r)` with `z` along the axis (downwards on the
 /// screen); `parts[i]` is the part of the segment from point `i` to `i + 1`.
 #[derive(Debug, Clone)]
@@ -32,20 +148,22 @@ pub struct Body {
     pub profile: Vec<ProfilePoint>,
     pub parts: Vec<Part>,
     pub offset: f64,
-    pub flutes: u32,
-    pub threaded: bool,
+    pub style: CutterStyle,
+    /// Largest radius of the cutting part (reference for the pockets).
+    pub outer: f64,
 }
 
 impl Body {
     pub fn holder(profile: Vec<ProfilePoint>) -> Self {
         let parts = vec![Part::Holder; profile.len()];
-        Self { profile, parts, offset: 0.0, flutes: 0, threaded: false }
+        Self { profile, parts, offset: 0.0, style: CutterStyle::Plain, outer: 0.0 }
     }
 
-    pub fn tool(profile: Vec<(ProfilePoint, Part)>, offset: f64, flutes: u32, threaded: bool) -> Self {
+    pub fn tool(profile: Vec<(ProfilePoint, Part)>, offset: f64, style: CutterStyle) -> Self {
+        let outer = profile.iter().filter(|(_, part)| *part == Part::Cutting).map(|((_, r), _)| *r).fold(0.0, f64::max);
         let parts = profile.iter().skip(1).map(|(_, part)| *part).collect();
         let profile = profile.into_iter().map(|(p, _)| p).collect();
-        Self { profile, parts, offset, flutes, threaded }
+        Self { profile, parts, offset, style, outer }
     }
 }
 
@@ -119,16 +237,38 @@ fn shade(rgb: [f32; 3], light: f32, darken: f32) -> Color32 {
     Color32::from_rgb(channel(r), channel(g), channel(b))
 }
 
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// Face normal of a polygon (quad: diagonals; triangle: two edges).
+fn face_normal(points: &[[f32; 3]]) -> [f32; 3] {
+    match points {
+        [a, b, c, d] => cross(sub(*c, *a), sub(*d, *b)),
+        [a, b, c] => cross(sub(*b, *a), sub(*c, *a)),
+        _ => [0.0, 0.0, 0.0],
+    }
+}
+
+const STEEL: [f32; 3] = [0.70, 0.72, 0.75];
+
 fn build_quads(bodies: &[Body], projector: &Projector) -> Vec<Quad> {
     let light = {
         let l = [-0.45_f32, -0.55, 0.70];
-        let n = (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
+        let n = dot(l, l).sqrt();
         [l[0] / n, l[1] / n, l[2] / n]
     };
     let mut quads = Vec::new();
-    #[allow(clippy::cast_precision_loss)]
-    let step = std::f32::consts::TAU / SEGMENTS as f32;
     for body in bodies {
+        let outer = f(body.outer);
         for (index, pair) in body.profile.windows(2).enumerate() {
             let [(z0, r0), (z1, r1)] =
                 [pair.first().copied().unwrap_or_default(), pair.get(1).copied().unwrap_or_default()];
@@ -140,63 +280,75 @@ fn build_quads(bodies: &[Body], projector: &Projector) -> Vec<Quad> {
             // outward normal in the (z, r) plane: the profile runs with the solid on its right
             let (nz, nr) = (f(-dr / length), f(dz / length));
             let part = body.parts.get(index).copied().unwrap_or(Part::Holder);
-            let rgb = base_color(part);
+            let style = if part == Part::Cutting { body.style } else { CutterStyle::Plain };
             let side = nr.abs() > 0.5;
-            // flutes need axial subdivision of the cutting part to run as a helix
-            let ring = (r0.max(r1) * 0.3).max(1.0);
-            let pieces = if part == Part::Cutting && side && body.flutes > 0 {
-                let pitch = if body.threaded { ring / 4.0 } else { (r0.max(r1) * 0.35).max(0.4) };
+            let segments = if style == CutterStyle::Plain { SEGMENTS } else { SEGMENTS * 2 };
+            #[allow(clippy::cast_precision_loss)]
+            let step = std::f32::consts::TAU / segments as f32;
+            // helical flutes and threads need axial subdivision
+            let pieces = match style.axial_pitch(r0.max(r1)).filter(|_| side) {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let n = (length / pitch).ceil().clamp(1.0, 80.0) as usize;
-                n
-            } else {
-                1
+                Some(pitch) => (length / pitch).ceil().clamp(1.0, 80.0) as usize,
+                None => 1,
             };
             for piece in 0..pieces {
                 #[allow(clippy::cast_precision_loss)]
                 let (u0, u1) = (piece as f64 / pieces as f64, (piece + 1) as f64 / pieces as f64);
                 let (a0, a1) = (f(z0 + dz * u0 + body.offset), f(z0 + dz * u1 + body.offset));
                 let (q0, q1) = (f(r0 + dr * u0), f(r0 + dr * u1));
-                for segment in 0..SEGMENTS {
+                for segment in 0..segments {
                     #[allow(clippy::cast_precision_loss)]
                     let (t0, t1) = (segment as f32 * step, (segment + 1) as f32 * step);
-                    let tm = (t0 + t1) / 2.0;
-                    let normal = projector.rotate([nr * tm.cos(), nr * tm.sin(), nz]);
+                    let (tm, am) = ((t0 + t1) / 2.0, (a0 + a1) / 2.0);
+                    // pockets: the radius is cut back to the envelope of the cutter
+                    let world = |r: f32, t: f32, a: f32, cut: bool| {
+                        let r = if cut { r.min(outer * style.envelope(t, a)) } else { r };
+                        [r * t.cos(), r * t.sin(), a]
+                    };
+                    let corners = |cut: bool| {
+                        let mut points = vec![world(q0, t0, a0, cut)];
+                        if q0 > 1e-6 {
+                            points.push(world(q0, t1, a0, cut));
+                        }
+                        points.push(world(q1, t1, a1, cut));
+                        if q1 > 1e-6 {
+                            points.push(world(q1, t0, a1, cut));
+                        }
+                        points
+                    };
+                    let plain = corners(false);
+                    if plain.len() < 3 {
+                        continue;
+                    }
+                    let analytic = [nr * tm.cos(), nr * tm.sin(), nz];
+                    let (points, normal) = if style == CutterStyle::Plain {
+                        (plain, analytic)
+                    } else {
+                        let cut = corners(true);
+                        let sign = dot(face_normal(&plain), analytic).signum();
+                        let n = face_normal(&cut);
+                        let len = dot(n, n).sqrt();
+                        let normal = if len > 1e-9 {
+                            [n[0] * sign / len, n[1] * sign / len, n[2] * sign / len]
+                        } else {
+                            analytic
+                        };
+                        (cut, normal)
+                    };
+                    let normal = projector.rotate(normal);
                     if normal[2] <= 0.0 {
                         continue;
                     }
-                    let corner = |r: f32, t: f32, a: f32| projector.rotate([r * t.cos(), r * t.sin(), a]);
-                    let mut points = vec![corner(q0, t0, a0)];
-                    if q0 > 1e-6 {
-                        points.push(corner(q0, t1, a0));
-                    }
-                    points.push(corner(q1, t1, a1));
-                    if q1 > 1e-6 {
-                        points.push(corner(q1, t0, a1));
-                    }
-                    if points.len() < 3 {
-                        continue;
-                    }
+                    let points: Vec<[f32; 3]> = points.into_iter().map(|p| projector.rotate(p)).collect();
                     #[allow(clippy::cast_precision_loss)]
                     let depth = points.iter().map(|p| p[2]).sum::<f32>() / points.len() as f32;
-                    let lambert = (normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2]).max(0.0);
-                    // flutes: helical gullets on milling cutters and drills, rings on taps
-                    let mut darken = 1.0;
-                    if pieces > 1 {
-                        let am = (a0 + a1) / 2.0;
-                        #[allow(clippy::cast_precision_loss)]
-                        let flutes = body.flutes as f32;
-                        let (phase, width) = if body.threaded {
-                            ((am / f(ring)).rem_euclid(1.0), 0.45)
-                        } else {
-                            // helix angle about 30°: lead = π·D / tan(30°)
-                            let lead = (q0.max(q1) * 2.0 * std::f32::consts::PI * 1.73).max(1.0);
-                            ((tm / std::f32::consts::TAU + am / lead) * flutes, 0.3)
-                        };
-                        if phase.rem_euclid(1.0) < width {
-                            darken = 0.42;
-                        }
-                    }
+                    let lambert = dot(normal, light).max(0.0);
+                    let rgb = match style {
+                        CutterStyle::Inserts { .. } if !style.insert_at(tm, am) => STEEL,
+                        _ => base_color(part),
+                    };
+                    // inside a flute or pocket a little darker for contrast
+                    let darken = if style != CutterStyle::Plain && style.envelope(tm, am) < 0.97 { 0.8 } else { 1.0 };
                     quads.push(Quad { points, depth, color: shade(rgb, lambert, darken) });
                 }
             }
@@ -320,7 +472,7 @@ pub fn view(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use deckellink_core::toolmodel::{default_holders, holder_profile, tool_profile, ToolGeometry, ToolKind};
+    use deckellink_core::toolmodel::{default_holders, holder_profile, tool_profile, ToolGeometry};
 
     #[test]
     fn quads_are_built_for_all_kinds() {
@@ -336,7 +488,11 @@ mod tests {
         for kind in ToolKind::ALL {
             let bodies = [
                 Body::holder(holder_profile(&holder)),
-                Body::tool(tool_profile(kind, &g), holder.gauge_length, 4, kind.threaded()),
+                Body::tool(
+                    tool_profile(kind, &g),
+                    holder.gauge_length,
+                    CutterStyle::for_tool(kind, 4, 10.0, holder.gauge_length, 40.0, 22.0),
+                ),
             ];
             let quads = build_quads(&bodies, &Projector::new(&View3d::default()));
             assert!(quads.len() > 200, "{kind:?}");

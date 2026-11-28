@@ -177,14 +177,15 @@ pub fn tool_profile(kind: ToolKind, g: &ToolGeometry) -> Vec<(ProfilePoint, Part
     let mut push = |z: f64, radius: f64, part: Part| points.push(((z, radius.max(0.0)), part));
     match kind {
         ToolKind::FaceMill => {
-            // body with inserts at the lower end
-            let body = (r * 0.8).max(shank);
+            // cutter body (chip pockets and inserts are added by the display), bore at the bottom
+            let bore = (shank * 0.55).min(r * 0.4);
             push(cut_start, shank, Part::Shank);
-            push(cut_start, body, Part::Shank);
-            push(length - cut * 0.35, body, Part::Shank);
-            push(length - cut * 0.35, r, Part::Cutting);
+            push(cut_start, r, Part::Cutting);
+            push(length - cut * 0.3, r, Part::Cutting);
             push(length, r, Part::Cutting);
-            push(length, 0.0, Part::Cutting);
+            push(length, bore, Part::Cutting);
+            push(length - cut * 0.3, bore, Part::Cutting);
+            push(length - cut * 0.3, 0.0, Part::Cutting);
         }
         ToolKind::TSlotMill | ToolKind::BoringBar => {
             // thin neck, disc / head at the end

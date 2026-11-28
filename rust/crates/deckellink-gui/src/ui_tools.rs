@@ -95,7 +95,8 @@ fn tool_bodies(tool: &Tool, holder: Option<&Holder>) -> (Vec<Body>, Vec<Dimensio
     if let Some(h) = holder {
         bodies.push(Body::holder(holder_profile(h)));
     }
-    bodies.push(Body::tool(tool_profile(kind, &geometry(tool)), offset, flutes, kind.threaded()));
+    let style = ui_tool3d::CutterStyle::for_tool(kind, flutes, tool.diameter, offset, tool.stick_out, tool.cut_length);
+    bodies.push(Body::tool(tool_profile(kind, &geometry(tool)), offset, style));
     let tip = offset + tool.stick_out.max(1.0);
     let cut = tool.cut_length.clamp(0.5, tool.stick_out.max(1.0));
     let mut dims = vec![
