@@ -2,6 +2,14 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.9.0-alpha.5] – 2026-11-29
+
+### Neu (Rust): Werkzeuge aus der Werkzeugverwaltung im Simulator
+- Der Simulator zeichnet das aktive Werkzeug mit seiner echten Form aus der Werkzeugverwaltung: Werkzeugart, Ø, Schneiden- und Auskraglänge, Spannuten bzw. Spankammern und Wendeplatten, dazu den zugeordneten SK40-Halter.
+- Das Werkzeug fährt in allen Ansichten (XY, XZ, YZ, 3D) auf der Bahn mit; der Werkzeugwechsel im Programm wechselt auch die Darstellung. Auch die Live-Ansicht im Nachladebetrieb zeigt es.
+- Der Halter ist durchscheinend, in der Draufsicht fast unsichtbar, damit die Bahn sichtbar bleibt. Die Werkzeugachse ist Z, die Spitze liegt auf der programmierten Position.
+- Werkzeuge, die nicht in der Werkzeugtabelle stehen, werden wie bisher schematisch gezeichnet; der Softkey „FRÄSER EIN/AUS“ im Grafikmenü blendet die Darstellung aus.
+
 ## [Rust 0.9.0-alpha.4] – 2026-11-28
 
 ### Neu (Rust): Standzeit, Schnittdaten, Programmsuche, Freigabe, Einrichteblatt, Versionsvergleich, Laufzeitmeldung, Datensicherung

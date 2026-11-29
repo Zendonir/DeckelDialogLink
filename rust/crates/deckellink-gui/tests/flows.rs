@@ -633,6 +633,21 @@ fn tool_management_with_holders_and_3d_view() {
     h.frame();
     h.act(Action::Lib(LibAction::Tool(ToolAction::Remove)));
     assert_eq!(h.app.lib.tools.len(), 1);
+    // the simulator draws the tool from the tool management (shape and holder) in every view
+    let number = h.app.lib.tools[0].number;
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Save)));
+    h.app.sim.load_text(format!("N10 T{number} M6\nN20 G1 X50 Y20 Z-5 F500\nN30 M30\n"), "T.nc");
+    h.act(Action::Navigate(Page::Simulator));
+    let start = Instant::now();
+    while h.app.sim.busy || h.app.sim.playback.is_none() {
+        assert!(start.elapsed() < Duration::from_secs(30));
+        std::thread::sleep(Duration::from_millis(20));
+        h.frame();
+    }
+    for mode in deckellink_gui::sim_app::ViewMode::ALL {
+        h.app.sim.view.mode = mode;
+        h.frame();
+    }
 }
 
 #[test]

@@ -151,19 +151,21 @@ pub struct Body {
     pub style: CutterStyle,
     /// Largest radius of the cutting part (reference for the pockets).
     pub outer: f64,
+    /// Opacity 0..1 (1 = solid).
+    pub alpha: f32,
 }
 
 impl Body {
     pub fn holder(profile: Vec<ProfilePoint>) -> Self {
         let parts = vec![Part::Holder; profile.len()];
-        Self { profile, parts, offset: 0.0, style: CutterStyle::Plain, outer: 0.0 }
+        Self { profile, parts, offset: 0.0, style: CutterStyle::Plain, outer: 0.0, alpha: 1.0 }
     }
 
     pub fn tool(profile: Vec<(ProfilePoint, Part)>, offset: f64, style: CutterStyle) -> Self {
         let outer = profile.iter().filter(|(_, part)| *part == Part::Cutting).map(|((_, r), _)| *r).fold(0.0, f64::max);
         let parts = profile.iter().skip(1).map(|(_, part)| *part).collect();
         let profile = profile.into_iter().map(|(p, _)| p).collect();
-        Self { profile, parts, offset, style, outer }
+        Self { profile, parts, offset, style, outer, alpha: 1.0 }
     }
 }
 
@@ -260,7 +262,19 @@ fn face_normal(points: &[[f32; 3]]) -> [f32; 3] {
 
 const STEEL: [f32; 3] = [0.70, 0.72, 0.75];
 
-fn build_quads(bodies: &[Body], projector: &Projector) -> Vec<Quad> {
+/// Faces of the bodies, mapped by `map` (affine: body coordinates `(u, v, axial)` to view
+/// coordinates `(x right, y down, depth towards the viewer)`), sorted back to front.
+fn build_quads(bodies: &[Body], map: &dyn Fn([f32; 3]) -> [f32; 3]) -> Vec<Quad> {
+    let origin = map([0.0, 0.0, 0.0]);
+    let direction = |n: [f32; 3]| {
+        let d = sub(map(n), origin);
+        let len = dot(d, d).sqrt();
+        if len > 1e-12 {
+            [d[0] / len, d[1] / len, d[2] / len]
+        } else {
+            d
+        }
+    };
     let light = {
         let l = [-0.45_f32, -0.55, 0.70];
         let n = dot(l, l).sqrt();
@@ -335,11 +349,11 @@ fn build_quads(bodies: &[Body], projector: &Projector) -> Vec<Quad> {
                         };
                         (cut, normal)
                     };
-                    let normal = projector.rotate(normal);
+                    let normal = direction(normal);
                     if normal[2] <= 0.0 {
                         continue;
                     }
-                    let points: Vec<[f32; 3]> = points.into_iter().map(|p| projector.rotate(p)).collect();
+                    let points: Vec<[f32; 3]> = points.into_iter().map(map).collect();
                     #[allow(clippy::cast_precision_loss)]
                     let depth = points.iter().map(|p| p[2]).sum::<f32>() / points.len() as f32;
                     let lambert = dot(normal, light).max(0.0);
@@ -349,13 +363,35 @@ fn build_quads(bodies: &[Body], projector: &Projector) -> Vec<Quad> {
                     };
                     // inside a flute or pocket a little darker for contrast
                     let darken = if style != CutterStyle::Plain && style.envelope(tm, am) < 0.97 { 0.8 } else { 1.0 };
-                    quads.push(Quad { points, depth, color: shade(rgb, lambert, darken) });
+                    quads.push(Quad { points, depth, color: shade(rgb, lambert, darken).gamma_multiply(body.alpha) });
                 }
             }
         }
     }
     quads.sort_by(|a, b| a.depth.total_cmp(&b.depth));
     quads
+}
+
+fn mesh_of(quads: &[Quad], to_screen: impl Fn([f32; 3]) -> Pos2) -> egui::epaint::Mesh {
+    let mut mesh = egui::epaint::Mesh::default();
+    for quad in quads {
+        let Ok(base) = u32::try_from(mesh.vertices.len()) else { break };
+        for p in &quad.points {
+            mesh.colored_vertex(to_screen(*p), quad.color);
+        }
+        for k in 1..quad.points.len().saturating_sub(1) {
+            let Ok(k) = u32::try_from(k) else { break };
+            mesh.add_triangle(base, base + k, base + k + 1);
+        }
+    }
+    mesh
+}
+
+/// Paint bodies with an affine map from body coordinates to screen pixels
+/// (`[x, y, depth towards the viewer]`), e.g. into the simulator graphic.
+pub fn paint_bodies(painter: &egui::Painter, bodies: &[Body], map: &dyn Fn([f32; 3]) -> [f32; 3]) {
+    let quads = build_quads(bodies, map);
+    painter.add(Shape::mesh(mesh_of(&quads, |p| Pos2::new(p[0], p[1]))));
 }
 
 /// Draw the bodies with dimension lines into a frame of `size`; drag rotates, the wheel
@@ -387,7 +423,7 @@ pub fn view(
     painter.rect_filled(rect, 4.0, Color32::from_rgb(0x0b, 0x14, 0x22));
     painter.rect_stroke(rect, 4.0, Stroke::new(1.0, SCREEN_LINE), egui::StrokeKind::Inside);
     let projector = Projector::new(view);
-    let quads = build_quads(bodies, &projector);
+    let quads = build_quads(bodies, &|p| projector.rotate(p));
     // bounds of the whole assembly (all profile points on a coarse ring)
     let mut min = Vec2::splat(f32::MAX);
     let mut max = Vec2::splat(f32::MIN);
@@ -416,18 +452,7 @@ pub fn view(
     let to_screen =
         |p: [f32; 3]| Pos2::new(p[0] - center_world.x, p[1] - center_world.y) * scale + center_screen.to_vec2();
     // one mesh without feathering: no seams between faces and no spikes at thin tips
-    let mut mesh = egui::epaint::Mesh::default();
-    for quad in &quads {
-        let Ok(base) = u32::try_from(mesh.vertices.len()) else { break };
-        for p in &quad.points {
-            mesh.colored_vertex(to_screen(*p), quad.color);
-        }
-        for k in 1..quad.points.len().saturating_sub(1) {
-            let Ok(k) = u32::try_from(k) else { break };
-            mesh.add_triangle(base, base + k, base + k + 1);
-        }
-    }
-    painter.add(Shape::mesh(mesh));
+    painter.add(Shape::mesh(mesh_of(&quads, to_screen)));
     // dimension lines along the axis (axis projects onto x = 0)
     let axis = |a: f64| to_screen(projector.rotate([0.0, 0.0, f(a)]));
     let right = to_screen([max.x, center_world.y, 0.0]).x + 14.0;
@@ -494,7 +519,8 @@ mod tests {
                     CutterStyle::for_tool(kind, 4, 10.0, holder.gauge_length, 40.0, 22.0),
                 ),
             ];
-            let quads = build_quads(&bodies, &Projector::new(&View3d::default()));
+            let projector = Projector::new(&View3d::default());
+            let quads = build_quads(&bodies, &|p| projector.rotate(p));
             assert!(quads.len() > 200, "{kind:?}");
             assert!(quads.windows(2).all(|w| w[0].depth <= w[1].depth));
         }

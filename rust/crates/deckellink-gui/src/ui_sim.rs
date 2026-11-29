@@ -250,6 +250,48 @@ fn projection(page: &SimPage, rect: Rect) -> Projection {
     Projection { scale, origin, view: page.view.clone() }
 }
 
+/// Depth towards the viewer of a model point in the current view (for sorting faces).
+fn view_depth(view: &crate::sim_app::View, p: Vec3) -> f64 {
+    let [x, y, z] = p;
+    match view.mode {
+        ViewMode::Xy => z,
+        ViewMode::Xz => -y,
+        ViewMode::Yz => x,
+        ViewMode::Iso => {
+            let (yaw, pitch) = (view.yaw.to_radians(), view.pitch.to_radians());
+            let ry = x * yaw.sin() + y * yaw.cos();
+            z * pitch.sin() - ry * pitch.cos()
+        }
+    }
+}
+
+/// Tool (with holder) from the tool management at `tip`: tool axis along Z, the tip at the
+/// programmed position, holder above.
+fn paint_tool(
+    painter: &egui::Painter,
+    projection: &Projection,
+    tool: &deckellink_core::tooldb::Tool,
+    holder: Option<&deckellink_core::toolmodel::Holder>,
+    tip: Vec3,
+) {
+    let (mut bodies, _, _) = crate::ui_tools::tool_bodies(tool, holder);
+    // the holder must not hide the tool path: translucent, in the top view nearly invisible
+    let holder_alpha = if projection.view.mode == ViewMode::Xy { 0.12 } else { 0.35 };
+    let count = bodies.len();
+    for (index, body) in bodies.iter_mut().enumerate() {
+        body.alpha = if holder.is_some() && index == 0 && count > 1 { holder_alpha } else { 0.9 };
+    }
+    let tip_axial = holder.map_or(0.0, |h| h.gauge_length) + tool.stick_out.max(1.0);
+    let map = |p: [f32; 3]| {
+        let world = [tip[0] + f64::from(p[0]), tip[1] + f64::from(p[1]), tip[2] + (tip_axial - f64::from(p[2]))];
+        let screen = projection.to_screen(world);
+        #[allow(clippy::cast_possible_truncation)]
+        let depth = (view_depth(&projection.view, world) * projection.scale) as f32;
+        [screen.x, screen.y, depth]
+    };
+    crate::ui_tool3d::paint_bodies(painter, &bodies, &map);
+}
+
 fn nice_step(raw: f64) -> f64 {
     if raw <= 0.0 || !raw.is_finite() {
         return 1.0;
@@ -415,12 +457,22 @@ pub(crate) fn graphic(app: &mut DeckelApp, ui: &mut Ui, size: Vec2) {
     } else {
         frame.as_ref().map(|f| (f.position, f.snapshot.tool_radius))
     };
+    // tool from the tool management (shape, holder) when it is known there
+    let shaped = frame
+        .as_ref()
+        .filter(|_| page.mode != 1 && page.show_tool)
+        .and_then(|f| deckellink_core::toolusage::tool_number(&f.snapshot.tool))
+        .and_then(|n| app.tool_db.tools.iter().find(|t| t.number == n))
+        .filter(|t| t.diameter > 0.0);
+    if let (Some(tool), Some((position, _))) = (shaped, tool) {
+        paint_tool(&painter, &projection, tool, app.holder_table.get(&tool.holder_id), position);
+    }
     if let Some((position, radius)) = tool {
         let center = projection.to_screen(position);
         let stroke = Stroke::new(2.0, Color32::WHITE);
         #[allow(clippy::cast_possible_truncation)]
         let r = (radius * projection.scale) as f32;
-        if page.show_tool && radius > 0.0 {
+        if page.show_tool && radius > 0.0 && shaped.is_none() {
             match page.view.mode {
                 ViewMode::Xy => {
                     painter.circle_stroke(center, r, stroke);

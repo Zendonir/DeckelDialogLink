@@ -90,7 +90,7 @@ fn columns(app: &mut DeckelApp, ui: &mut Ui, list: Column, form: Column, display
     }
 }
 
-fn tool_bodies(tool: &Tool, holder: Option<&Holder>) -> (Vec<Body>, Vec<Dimension>, Vec<DiameterMark>) {
+pub(crate) fn tool_bodies(tool: &Tool, holder: Option<&Holder>) -> (Vec<Body>, Vec<Dimension>, Vec<DiameterMark>) {
     let kind = ToolKind::from_text(&tool.kind);
     let offset = holder.map_or(0.0, |h| h.gauge_length);
     let flutes = u32::try_from(tool.flutes.clamp(0, 12)).unwrap_or(0);

@@ -103,3 +103,7 @@ Menü **Datei → Datensicherung erstellen …** schreibt den gesamten Datenordn
 
 **Datei → Datensicherung wiederherstellen …** prüft die Datei, sichert vorher den aktuellen Stand als ZIP im Ordner `backups` und schreibt dann die Dateien der Sicherung zurück. Es wird nichts gelöscht. Danach beendet sich DeckelLink und muss neu gestartet werden.
 
+### Werkzeuge im Simulator
+
+Der DIALOG-11-Simulator zeichnet das aktive Werkzeug mit seiner Form aus der Werkzeugverwaltung (Art, Ø, Schneiden- und Auskraglänge, Spankammern) samt zugeordnetem SK40-Halter – in allen Ansichten und in der Live-Ansicht des Nachladebetriebs. Die Werkzeugachse ist Z, die Spitze liegt auf der programmierten Position; der Halter ist durchscheinend. Werkzeuge ohne Eintrag in der Werkzeugtabelle werden schematisch gezeichnet.
+
