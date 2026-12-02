@@ -13,6 +13,7 @@ pub enum ToolsView {
     Tools,
     Holders,
     Cutting,
+    CamCraft,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -40,6 +41,7 @@ pub enum ToolAction {
     CuttingRemove(usize),
     CuttingSave,
     CuttingReload,
+    Cam(crate::tool_cam::CamAction),
 }
 
 /// Input of the regrind form and the calculator (per selected tool).
@@ -188,6 +190,10 @@ impl DeckelApp {
     }
 
     pub(crate) fn handle_tool(&mut self, action: ToolAction) {
+        if let ToolAction::Cam(action) = action {
+            self.handle_cam(action);
+            return;
+        }
         let now = self.now();
         let lib = &mut self.lib;
         match action {
@@ -358,6 +364,7 @@ impl DeckelApp {
                     Err(err) => (false, format!("Schnittdaten nicht gespeichert: {err}")),
                 });
             }
+            ToolAction::Cam(_) => {}
             ToolAction::CuttingReload => {
                 self.cutting_table.load();
                 self.lib.cutting_rows = self.cutting_table.rows.clone();

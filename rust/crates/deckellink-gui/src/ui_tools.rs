@@ -38,9 +38,12 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
             (ToolsView::Tools, "Werkzeuge", app.lib.tools.len(), app.tools_dirty()),
             (ToolsView::Holders, "SK40-Halter", app.lib.holders.len(), app.holders_dirty()),
             (ToolsView::Cutting, "Schnittdaten", app.lib.cutting_rows.len(), app.cutting_dirty()),
+            (ToolsView::CamCraft, "CamCraft", app.lib.cam.preview.as_ref().map_or(0, |p| p.rows.len()), false),
         ] {
             let mark = if dirty { " *" } else { "" };
-            let text = RichText::new(format!("{label} ({count}){mark}")).monospace().size(15.0);
+            let caption =
+                if view == ToolsView::CamCraft { label.to_string() } else { format!("{label} ({count}){mark}") };
+            let text = RichText::new(caption).monospace().size(15.0);
             if ui.selectable_label(app.lib.tools_view == view, text).clicked() {
                 action = Some(ToolAction::View(view));
             }
@@ -61,6 +64,7 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
         }
         ToolsView::Holders => holders_view(app, ui),
         ToolsView::Cutting => cutting_view(app, ui),
+        ToolsView::CamCraft => crate::ui_cam::page(app, ui),
     }
 }
 
@@ -174,7 +178,9 @@ fn tool_form(app: &mut DeckelApp, ui: &mut Ui) -> Option<ToolAction> {
                 ui.label(RichText::new(text).monospace().color(DIM));
             };
             label(ui, "T-Nr.");
-            ui.add(egui::DragValue::new(&mut tool.number).range(1..=9999).speed(0.2));
+            ui.add(
+                egui::DragValue::new(&mut tool.number).range(1..=deckellink_core::tooldb::MAX_TOOL_NUMBER).speed(0.2),
+            );
             ui.end_row();
             label(ui, "Bezeichnung");
             ui.add(egui::TextEdit::singleline(&mut tool.name).desired_width(250.0));

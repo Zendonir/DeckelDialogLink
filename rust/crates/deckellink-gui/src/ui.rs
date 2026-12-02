@@ -310,6 +310,16 @@ fn library_softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
                         key("PRO-\nGRAMME", Action::Navigate(Page::Library), true),
                     ]
                 }
+                ToolsView::CamCraft => [
+                    None,
+                    None,
+                    None,
+                    key("SPEICHERN", t(ToolAction::Save), app.tools_dirty()),
+                    key("VERWERFEN", t(ToolAction::Reload), app.tools_dirty()),
+                    None,
+                    key("WERK-\nZEUGE", t(ToolAction::View(ToolsView::Tools)), true),
+                    key("PRO-\nGRAMME", Action::Navigate(Page::Library), true),
+                ],
                 ToolsView::Cutting => [
                     key("ZEILE\nNEU", t(ToolAction::CuttingAdd), true),
                     None,

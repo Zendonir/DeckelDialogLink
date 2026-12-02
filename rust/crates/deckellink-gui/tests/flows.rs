@@ -772,3 +772,69 @@ fn program_search_release_setup_compare_and_tool_life() {
         h.frame();
     }
 }
+
+#[test]
+fn camcraft_import_measured_lengths_and_write_back() {
+    use deckellink_gui::lib_app::LibAction;
+    use deckellink_gui::tool_cam::CamAction;
+    let mut h = Harness::new("camcraft");
+    std::fs::create_dir_all(&h.root).unwrap();
+    let source = h.root.join("tools.camtools");
+    let original = r#"{
+  "format": "camcraft-tools",
+  "tools": [
+    {
+      "definition": {"diameter": 16.0, "flute_len": 63.0, "flutes": 4, "kind": "end_mill",
+        "holder": {"entry": "SK40 Weldon 16 mm", "gauge_len": 63.0, "projection": 123.0},
+        "rpm": 500.0, "feed": 70.0, "shank_d": 16.0, "shank_len": 60.0, "tool_material": "hss",
+        "notes": "T11641 = TT11641"},
+      "name": "11641 | Schruppfraeser D16 Z4"
+    },
+    {
+      "definition": {"diameter": 6.0, "flute_len": 12.0, "flutes": 3, "kind": "taper", "tip_angle": 90.0},
+      "name": "50631 | Fasenfraeser 90 Grad"
+    }
+  ],
+  "units": "mm",
+  "version": 4
+}
+"#;
+    std::fs::write(&source, original).unwrap();
+    let cam = |h: &mut Harness, action: CamAction| h.act(Action::Lib(LibAction::Tool(ToolAction::Cam(action))));
+    h.act(Action::Navigate(Page::Tools));
+    h.act(Action::Lib(LibAction::Tool(ToolAction::View(deckellink_gui::tool_app::ToolsView::CamCraft))));
+    cam(&mut h, CamAction::Open(source.clone()));
+    assert_eq!(h.app.lib.cam.preview.as_ref().unwrap().rows.len(), 2);
+    h.frame();
+    cam(&mut h, CamAction::Apply);
+    assert_eq!(h.app.lib.tools.iter().map(|t| t.number).collect::<Vec<_>>(), vec![11641, 50631]);
+    assert_eq!(h.app.lib.tools[0].holder_id, "SK40-WD16");
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Save)));
+    assert!(h.app.lib.tool_status.as_ref().is_some_and(|s| s.0), "{:?}", h.app.lib.tool_status);
+    // tool file for the control from the (user-defined) template
+    h.app.lib.template.line = "TT{T} L{L} R{R}".into();
+    h.act(Action::Lib(LibAction::ToolExport));
+    assert!(h.app.lib.entries.iter().any(|e| e.kind == deckellink_core::library::EntryKind::Tools));
+    // lengths measured at the control come back in a tool file of the control
+    let measured = h.root.join("werkzeuge_von_cnc.nc");
+    std::fs::write(&measured, b"TT11641 L180.5 R8\r\nTT50631 L0 R3\r\nTT77 L99 R1\r\n").unwrap();
+    h.act(Action::Navigate(Page::Tools));
+    cam(&mut h, CamAction::OpenMeasured(measured));
+    let rows = h.app.lib.cam.measured.as_ref().unwrap().1.clone();
+    assert_eq!(rows.len(), 3);
+    assert!(!rows.iter().find(|r| r.measured.number == 77).unwrap().known);
+    h.frame();
+    cam(&mut h, CamAction::ApplyMeasured);
+    assert!((h.app.lib.tools[0].length - 180.5).abs() < 1e-9);
+    // write back: projection = L - gauge length; the original stays untouched
+    cam(&mut h, CamAction::PreviewBack);
+    h.frame();
+    let target = h.root.join("zurueck.camtools");
+    cam(&mut h, CamAction::Write(target.clone()));
+    let written = deckellink_core::camcraft::parse(&std::fs::read_to_string(&target).unwrap()).unwrap();
+    assert_eq!(written.tools[0].definition["holder"]["projection"], serde_json::json!(117.5));
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), original);
+    // an existing file is never overwritten
+    cam(&mut h, CamAction::Write(target.clone()));
+    assert!(h.root.join("zurueck_001.camtools").is_file(), "{:?}", h.app.lib.cam.status);
+}

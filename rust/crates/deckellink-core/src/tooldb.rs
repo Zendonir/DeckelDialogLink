@@ -16,6 +16,9 @@ use crate::profilestore::backup_file;
 use crate::storage::atomic_write;
 
 pub const TOOL_FILE: &str = "tools.json";
+/// Largest tool number accepted (plausibility only; the limit of the DIALOG 11 is not
+/// verified - general tool memory uses e.g. TT11641).
+pub const MAX_TOOL_NUMBER: i64 = 99_999;
 pub const PLACEHOLDERS: [&str; 9] = ["{T}", "{NAME}", "{R}", "{D}", "{L}", "{Z}", "{F}", "{S}", "{TYP}"];
 
 /// Invalid tool data or template (German message).
@@ -114,8 +117,8 @@ impl Tool {
     pub fn problems(&self) -> Vec<String> {
         let n = self.number;
         let mut out = Vec::new();
-        if n <= 0 || n > 9999 {
-            out.push(format!("T{n}: Werkzeugnummer muss zwischen 1 und 9999 liegen"));
+        if n <= 0 || n > MAX_TOOL_NUMBER {
+            out.push(format!("T{n}: Werkzeugnummer muss zwischen 1 und {MAX_TOOL_NUMBER} liegen"));
         }
         if !self.diameter.is_finite() || self.diameter < 0.0 || self.diameter > 1000.0 {
             out.push(format!("T{n}: Durchmesser {} ist unplausibel", py_repr(self.diameter)));
@@ -402,6 +405,93 @@ pub fn export_tool_file(tools: &[Tool], template: &ToolExportTemplate) -> Result
     Ok(result.into_bytes())
 }
 
+/// Values of one tool read from a tool file of the control.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MeasuredTool {
+    pub number: i64,
+    pub length: Option<f64>,
+    pub radius: Option<f64>,
+    pub diameter: Option<f64>,
+    /// Line in the file (1-based).
+    pub line: usize,
+}
+
+/// Regular expression of a template line ("TT{T} L{L} R{R}" -> captures per placeholder).
+fn template_regex(line: &str) -> Result<(regex::Regex, Vec<&'static str>), ToolDataError> {
+    let mut pattern = String::from(r"^\s*");
+    let mut order = Vec::new();
+    let mut rest = line.trim();
+    while !rest.is_empty() {
+        let next = PLACEHOLDERS.iter().filter_map(|p| rest.find(p).map(|i| (i, *p))).min_by_key(|(i, _)| *i);
+        let (literal, placeholder) = match next {
+            Some((i, p)) => (rest.get(..i).unwrap_or_default(), Some(p)),
+            None => (rest, None),
+        };
+        for (n, word) in literal.split_whitespace().enumerate() {
+            if n > 0 || (literal.starts_with(char::is_whitespace) && !pattern.ends_with(r"\s*")) {
+                pattern.push_str(r"\s+");
+            }
+            pattern.push_str(&regex::escape(word));
+        }
+        if literal.ends_with(char::is_whitespace) && !literal.trim().is_empty() {
+            pattern.push_str(r"\s+");
+        }
+        let Some(placeholder) = placeholder else { break };
+        let capture = match placeholder {
+            "{T}" => r"(\d+)",
+            "{NAME}" | "{TYP}" => r"(.*?)",
+            _ => r"([+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+))",
+        };
+        pattern.push_str(capture);
+        order.push(placeholder);
+        rest = rest.get(literal.len() + placeholder.len()..).unwrap_or_default();
+    }
+    pattern.push_str(r"\s*$");
+    if !order.contains(&"{T}") {
+        return Err(ToolDataError("Die Vorlagenzeile enthält kein {T} – Werkzeugnummern nicht erkennbar.".into()));
+    }
+    let regex = regex::Regex::new(&pattern).map_err(|e| ToolDataError(format!("Vorlage nicht auswertbar: {e}")))?;
+    Ok((regex, order))
+}
+
+/// Read a tool file of the control with the configured template line (the format of the
+/// DIALOG 11 is not known; the template must be set up from a real file of the control).
+/// Lines that do not match the template are ignored.
+pub fn parse_tool_file(data: &[u8], template: &ToolExportTemplate) -> Result<Vec<MeasuredTool>, ToolDataError> {
+    if !template.configured() {
+        return Err(ToolDataError(
+            "Keine Vorlage hinterlegt – das Zeilenmuster der Werkzeugdatei wird zum Einlesen gebraucht.".into(),
+        ));
+    }
+    let (regex, order) = template_regex(&template.line)?;
+    let text = crate::library::decode_ascii(data);
+    let number = |s: &str| s.replace(',', ".").parse::<f64>().ok().filter(|v| v.is_finite());
+    let mut out: Vec<MeasuredTool> = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        let Some(captures) = regex.captures(line) else { continue };
+        let mut tool = MeasuredTool { number: 0, length: None, radius: None, diameter: None, line: index + 1 };
+        for (placeholder, capture) in order.iter().zip(captures.iter().skip(1)) {
+            let Some(value) = capture.map(|c| c.as_str()) else { continue };
+            match *placeholder {
+                "{T}" => tool.number = value.parse().unwrap_or(0),
+                "{L}" => tool.length = number(value),
+                "{R}" => tool.radius = number(value),
+                "{D}" => tool.diameter = number(value),
+                _ => {}
+            }
+        }
+        if tool.number > 0 {
+            out.retain(|t| t.number != tool.number);
+            out.push(tool);
+        }
+    }
+    if out.is_empty() {
+        return Err(ToolDataError("Keine Zeile der Datei passt zur Vorlagenzeile.".into()));
+    }
+    out.sort_by_key(|t| t.number);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,7 +525,7 @@ mod tests {
         let err = db.save(&[bad, Tool::new(2), Tool::new(2)], &now).unwrap_err();
         assert_eq!(
             err.0,
-            "T0: Werkzeugnummer muss zwischen 1 und 9999 liegen; T0: Durchmesser 1500.0 ist unplausibel; \
+            "T0: Werkzeugnummer muss zwischen 1 und 99999 liegen; T0: Durchmesser 1500.0 ist unplausibel; \
              Doppelte Werkzeugnummern: T2"
         );
         let mut t5 = Tool::new(5);
@@ -454,5 +544,25 @@ mod tests {
         assert_eq!(data, b"%T\r\nT1 R5 \r\nT5 R5 VHM\r\n");
         assert_eq!(check_program_tools(&["T1".into(), "TT3".into()], &other.tools), ["TT3"]);
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn tool_file_is_read_with_the_template_line() {
+        let template =
+            ToolExportTemplate { header: "%TOOLS".into(), line: "TT{T}  L{L} R{R} ;{NAME}".into(), footer: "%".into() };
+        let mut tool = Tool::new(11641);
+        tool.length = 180.5;
+        tool.diameter = 16.0;
+        tool.name = "SCHRUPP".into();
+        let data = export_tool_file(&[tool, Tool::new(7)], &template).unwrap();
+        let read = parse_tool_file(&data, &template).unwrap();
+        assert_eq!(read.len(), 2);
+        assert_eq!((read[1].number, read[1].length, read[1].radius), (11641, Some(180.5), Some(8.0)));
+        let other = b"TT 5 L 120,25 R4 ;X\r\nfoo\r\nTT5 L121 R4 ;Y\r\n";
+        let read = parse_tool_file(other, &template).unwrap();
+        assert_eq!((read.len(), read[0].length), (1, Some(121.0)));
+        let no_t = ToolExportTemplate { line: "L{L}".into(), ..Default::default() };
+        assert!(parse_tool_file(b"L1", &no_t).is_err());
+        assert!(parse_tool_file(b"nichts", &template).is_err());
     }
 }

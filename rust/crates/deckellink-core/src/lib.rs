@@ -12,6 +12,7 @@
 )]
 
 pub mod appdata;
+pub mod camcraft;
 pub mod clock;
 pub mod commissioning;
 pub mod cutting;

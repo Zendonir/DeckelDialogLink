@@ -2,6 +2,21 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.9.0-alpha.6] – 2026-12-02
+
+### Neu (Rust): Werkzeugaustausch mit CamCraft
+- **Einlesen:** Werkzeugseite → Reiter „CamCraft“ → CamCraft-Export (`*.camtools`) wählen.
+  - Übernommen werden Nummer (Zahl vor „|“ im Namen), Bezeichnung, Art, Ø, Schneidenlänge, Auskragung, Schaft-Ø, Schneiden, F/S, Schneidstoff und Bemerkungen (Artikelnummer, Hersteller, Notizen).
+  - Der SK40-Halter wird zugeordnet, wenn er erkennbar ist (z. B. „SK40 Weldon 16 mm“ → SK40-WD16).
+  - Vorschau mit „neu / ändert / unverändert“; gemessene Längen L, Halter und Standzeitdaten vorhandener Werkzeuge bleiben erhalten.
+  - Die CamCraft-Datei wird nicht verändert; eine Kopie liegt im Datenordner (`camcraft/`) für das Zurückschreiben.
+- **An die DIALOG 11:** wie bisher über die Werkzeugdatei-Vorlage (Format der Steuerung nicht verifiziert – Vorlage nach einer echten, von der Steuerung ausgegebenen Datei einrichten).
+- **Gemessene Längen zurück:** eine von der Steuerung ausgegebene und empfangene Werkzeugdatei wird mit dem Zeilenmuster der Vorlage gelesen ({T}, {L}, {R}, {D}); Vergleich bisher → gemessen, dann Übernahme in die Werkzeugtabelle (optional auch R).
+- **Zurück nach CamCraft:** schreibt eine NEUE CamCraft-Datei (nie überschreibend), in der nur die gemessenen Längen (optional Ø) eingetragen sind; alles andere bleibt wie exportiert.
+  - Länge als Halter-Auskragung `holder.projection` = L − Messlänge `holder.gauge_len` (Standard) oder = L. Die Bedeutung der CamCraft-Felder ist aus den Exportdateien abgeleitet und nicht verifiziert.
+  - Werkzeuge ohne Halterangaben in CamCraft werden übersprungen, oder – auf Wunsch – die Halterangaben aus der DeckelLink-Haltertabelle werden ergänzt.
+- Werkzeugnummern bis 99999 (z. B. TT11641); die Obergrenze der Steuerung ist nicht verifiziert (Python-Referenz angeglichen).
+
 ## [Rust 0.9.0-alpha.5] – 2026-11-29
 
 ### Neu (Rust): Werkzeuge aus der Werkzeugverwaltung im Simulator

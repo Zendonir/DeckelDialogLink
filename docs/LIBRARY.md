@@ -107,3 +107,15 @@ Menü **Datei → Datensicherung erstellen …** schreibt den gesamten Datenordn
 
 Der DIALOG-11-Simulator zeichnet das aktive Werkzeug mit seiner Form aus der Werkzeugverwaltung (Art, Ø, Schneiden- und Auskraglänge, Spankammern) samt zugeordnetem SK40-Halter – in allen Ansichten und in der Live-Ansicht des Nachladebetriebs. Die Werkzeugachse ist Z, die Spitze liegt auf der programmierten Position; der Halter ist durchscheinend. Werkzeuge ohne Eintrag in der Werkzeugtabelle werden schematisch gezeichnet.
 
+### Werkzeugaustausch mit CamCraft (Rust-Version)
+
+Werkzeugseite → Reiter **CamCraft**. Der Ablauf hat vier Schritte:
+
+1. **Aus CamCraft einlesen:** CamCraft-Export (`*.camtools`) wählen. Die Werkzeugnummer ist die Zahl vor dem „|“ im Namen (z. B. „11641 | Schruppfräser …“ → T11641). Übernommen werden Bezeichnung, Art, Ø, Schneidenlänge, Auskragung, Schaft-Ø, Schneiden, F/S, Schneidstoff, Bemerkungen und – wenn erkennbar – der SK40-Halter. Die Vorschau zeigt neu, geändert oder unverändert; danach „In Werkzeugtabelle übernehmen“ und mit F4 speichern. Bereits gemessene Längen L, Halterzuordnung und Standzeitdaten bleiben erhalten. Die CamCraft-Datei bleibt unverändert; eine Kopie liegt in `<Datenordner>/camcraft/`.
+2. **An die DIALOG 11:** Werkzeugdatei aus der Vorlage erzeugen und über *Übertragen* (mit Bestätigung) senden. Das Format der Steuerung ist **nicht verifiziert** – die Vorlage nach einer echten, von der Steuerung ausgegebenen Werkzeugdatei einrichten.
+3. **Gemessene Längen einlesen:** Längen an der Steuerung messen, Werkzeugdatei ausgeben, auf *Empfangen* aufnehmen. Im Reiter CamCraft die empfangene Datei wählen. Sie wird mit dem Zeilenmuster der Vorlage gelesen ({T} Nummer, {L} Länge, {R} Radius, {D} Durchmesser). Der Vergleich zeigt bisher → gemessen; „Längen übernehmen“ trägt sie in die Werkzeugtabelle ein (optional auch R).
+4. **Zurück nach CamCraft:** schreibt eine **neue** CamCraft-Datei (vorhandene Dateien werden nie überschrieben). Nur die gemessenen Längen (optional Ø) werden eingetragen, alles andere bleibt wie exportiert:
+   - Standard: Halter-Auskragung `holder.projection` = L − Messlänge `holder.gauge_len`; wahlweise `holder.projection` = L.
+   - Werkzeuge ohne Halterangaben in CamCraft werden übersprungen, außer „fehlende Halterangaben ergänzen“ ist gewählt – dann werden Halter und Ausspannlänge A aus der DeckelLink-Haltertabelle eingetragen.
+   - Die Bedeutung der CamCraft-Felder ist aus den Exportdateien abgeleitet und nicht verifiziert – vor dem ersten Rückschreiben an einem Werkzeug in CamCraft prüfen.
+

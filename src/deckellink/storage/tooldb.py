@@ -30,6 +30,11 @@ class ToolDataError(DeckelLinkError):
     """Invalid tool data or template."""
 
 
+# Largest tool number accepted (plausibility only; the limit of the DIALOG 11 is not verified -
+# the general tool memory uses numbers such as TT11641).
+MAX_TOOL_NUMBER = 99_999
+
+
 @dataclass(frozen=True)
 class Tool:
     number: int
@@ -48,8 +53,8 @@ class Tool:
 
     def problems(self) -> list[str]:
         out: list[str] = []
-        if self.number <= 0 or self.number > 9999:
-            out.append(f"T{self.number}: Werkzeugnummer muss zwischen 1 und 9999 liegen")
+        if self.number <= 0 or self.number > MAX_TOOL_NUMBER:
+            out.append(f"T{self.number}: Werkzeugnummer muss zwischen 1 und {MAX_TOOL_NUMBER} liegen")
         if not math.isfinite(self.diameter) or self.diameter < 0 or self.diameter > 1000:
             out.append(f"T{self.number}: Durchmesser {self.diameter} ist unplausibel")
         if not math.isfinite(self.length) or abs(self.length) > 2000:

@@ -74,6 +74,7 @@ pub struct LibState {
     pub view3d: crate::ui_tool3d::View3d,
     pub tool_extras: crate::tool_app::ToolExtras,
     pub cutting_rows: Vec<deckellink_core::cutting::CuttingRow>,
+    pub cam: crate::tool_cam::CamState,
     pub template: ToolExportTemplate,
     pub status: Option<(bool, String)>,
     pub tool_status: Option<(bool, String)>,
