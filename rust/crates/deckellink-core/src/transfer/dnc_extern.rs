@@ -33,6 +33,15 @@
 //! write job) tries the spellings in turn while the control answers `PTPPF`; the first one the
 //! control accepts is used for all further jobs of the session. Write jobs always fetch first
 //! (backup or check), so they never run with an untested spelling, except a plain send.
+//!
+//! Observed at the FP2A (2026-12-03, alpha.10): `PTPP%10` is accepted. When the next job
+//! followed within the same moment (backup fetch → `PRPP`, send → read back, fetch →
+//! `R CL`), the control answered as if it had received the previous request again (`M RT`
+//! to `R CL%10`, `PRPPF 005` to `PTPP%20`) and once put the end character 0x04 of the last
+//! output in front of the next telegram. Separate jobs seconds apart worked. Therefore every
+//! request waits a pause first ([`ExternOptions::pause_s`], unverified) and telegrams left
+//! over from the previous exchange are dropped. When an answer shows that the control
+//! started an output nobody asked for (`M RT`, `R …` data), it is ended with `T BD`.
 
 use crate::clock::{CancelToken, Clock};
 use crate::model::ProtocolSettings;
@@ -174,6 +183,23 @@ pub struct IdentChoice {
     pub confirmed: bool,
 }
 
+/// Settings of DNC extern that are not verified at the FP2A (kept for the session).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExternOptions {
+    pub ident: IdentChoice,
+    /// Pause before every request (seconds), so the control has finished the previous job.
+    pub pause_s: f64,
+}
+
+/// Default pause before a request (unverified, see module docs).
+pub const DEFAULT_PAUSE_S: f64 = 2.0;
+
+impl Default for ExternOptions {
+    fn default() -> Self {
+        Self { ident: IdentChoice::default(), pause_s: DEFAULT_PAUSE_S }
+    }
+}
+
 /// Identification in the default spelling.
 pub fn ident(name: &str) -> Vec<u8> {
     IdentStyle::default().format(name)
@@ -227,6 +253,30 @@ struct Ctx {
     max_text: usize,
     wait: Option<f64>,
     ident: std::cell::Cell<IdentChoice>,
+    pause_s: f64,
+}
+
+/// Before a request: wait the pause and drop telegrams left over from the last exchange.
+fn settle(link: &mut Lsv2Link<'_>, c: &Ctx, log: StepLog<'_>) -> Result<(), LinkError> {
+    link.pause(c.pause_s)?;
+    let stale: Vec<Vec<u8>> = link.inbox.drain(..).collect();
+    for text in stale {
+        log(format!("Übrig gebliebenes Telegramm verworfen: {}", String::from_utf8_lossy(&text)));
+    }
+    Ok(())
+}
+
+/// The control answered with the start or data of an output nobody asked for (it repeated a
+/// previous request): end it with `T BD`, so it does not wait for `T NB`.
+fn end_stray_output(link: &mut Lsv2Link<'_>, c: &Ctx, end: &DncEnd, log: StepLog<'_>) -> Result<(), LinkError> {
+    let DncEnd::Aborted(text) = end else { return Ok(()) };
+    let answer = text.trim_start_matches("Unerwartet: ").trim_start_matches('\u{4}');
+    if answer.starts_with("M RT") || (answer.starts_with("R ") && !answer.starts_with("R CLF")) {
+        log("Antwort passt nicht zum Auftrag – Ausgabe der Steuerung mit T BD beendet".into());
+        log("PC → CNC: T BD".into());
+        send_message(link, b"T BD", c.block_s)?;
+    }
+    Ok(())
 }
 
 impl Ctx {
@@ -257,8 +307,10 @@ fn fetch(link: &mut Lsv2Link<'_>, c: &Ctx, name: &str, log: StepLog<'_>) -> Resu
     };
     let mut last = None;
     for style in styles {
+        settle(link, c, log)?;
         let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
         let out = collect_output(link, &with_code(b"PTPP", style, name), b"R PP", c.wait, c.block_s, log, &mut none)?;
+        end_stray_output(link, c, &out.end, log)?;
         if out.end == DncEnd::Finished {
             if !first.confirmed {
                 log(format!("Steuerung akzeptiert die Kennung in der Schreibweise {}", style.label()));
@@ -281,13 +333,17 @@ fn fetch(link: &mut Lsv2Link<'_>, c: &Ctx, name: &str, log: StepLog<'_>) -> Resu
 }
 
 fn send(link: &mut Lsv2Link<'_>, c: &Ctx, name: &str, data: &[u8], log: StepLog<'_>) -> Result<DncInput, LinkError> {
+    settle(link, c, log)?;
     let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
     // serve_input answers a request with PRPP + its identification
-    serve_input(link, &c.code(b"PRPP", name), data, c.max_text, c.wait, c.block_s, log, &mut none)
+    let sent = serve_input(link, &c.code(b"PRPP", name), data, c.max_text, c.wait, c.block_s, log, &mut none)?;
+    end_stray_output(link, c, &sent.end, log)?;
+    Ok(sent)
 }
 
 /// `R CL`+id → `M OK` (deleted) or anything else (not deleted, text returned).
 fn remove(link: &mut Lsv2Link<'_>, c: &Ctx, name: &str, log: StepLog<'_>) -> Result<DncEnd, LinkError> {
+    settle(link, c, log)?;
     let request = c.code(b"R CL", name);
     log(format!("PC → CNC: {}", String::from_utf8_lossy(&request)));
     send_message(link, &request, c.block_s)?;
@@ -301,11 +357,12 @@ fn remove(link: &mut Lsv2Link<'_>, c: &Ctx, name: &str, log: StepLog<'_>) -> Res
     let text = String::from_utf8_lossy(&answer).into_owned();
     log(format!("CNC → PC: {text}"));
     let (code, _) = split_code(&answer);
-    Ok(if normalized_code(code) == b"M OK" && answer.get(CODE_LEN) != Some(&b'F') {
-        DncEnd::Finished
-    } else {
-        DncEnd::Aborted(text)
-    })
+    if normalized_code(code) == b"M OK" && answer.get(CODE_LEN) != Some(&b'F') {
+        return Ok(DncEnd::Finished);
+    }
+    let end = DncEnd::Aborted(text);
+    end_stray_output(link, c, &end, log)?;
+    Ok(end)
 }
 
 /// Fetch `name` completely and store it as backup. `Err(report)` = stop, nothing changed.
@@ -465,8 +522,8 @@ fn replace_tools(
 
 /// Run one job in DNC extern. `store` stores backups (before delete, rename, copy and
 /// replacing the tool table) and returns the file written; an error there stops the job
-/// before anything is changed. `ident` is the spelling of the identification; it is updated
-/// when the control accepted one (keep it for the next job).
+/// before anything is changed. `options` holds the unverified settings; its spelling of the
+/// identification is updated when the control accepted one (keep it for the next job).
 #[allow(clippy::too_many_arguments)]
 pub fn run_extern(
     transport: &mut dyn Transport,
@@ -477,7 +534,7 @@ pub fn run_extern(
     events: &mut dyn EventSink,
     log: StepLog<'_>,
     store: BackupStore<'_>,
-    ident: &mut IdentChoice,
+    options: &mut ExternOptions,
 ) -> Result<ExternReport, LinkError> {
     let refuse = |reason: String| protocol_error(ErrorKind::Configuration, reason, "DNC extern");
     match job {
@@ -499,11 +556,12 @@ pub fn run_extern(
         block_s: ms(protocol.ack_timeout_ms).max(3.0),
         max_text: usize::try_from(protocol.max_telegram_length).unwrap_or(usize::MAX),
         wait: Some(120.0),
-        ident: std::cell::Cell::new(*ident),
+        ident: std::cell::Cell::new(options.ident),
+        pause_s: options.pause_s.clamp(0.0, 30.0),
     };
     let mut link = Lsv2Link::new(transport, protocol, clock, token.clone(), events);
     let result = run_job(&mut link, &c, job, log, store);
-    *ident = c.ident.get();
+    options.ident = c.ident.get();
     result
 }
 
@@ -518,9 +576,16 @@ fn run_job(
         ExternJob::Directory | ExternJob::Structure(_) | ExternJob::Fetch(_) => {
             let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
             let out = match job {
-                ExternJob::Directory => collect_output(link, b"PTCD", b"R *", c.wait, c.block_s, log, &mut none)?,
-                ExternJob::Structure(n) => {
-                    collect_output(link, &c.code(b"PTPD", n), b"R PD", c.wait, c.block_s, log, &mut none)?
+                ExternJob::Directory | ExternJob::Structure(_) => {
+                    settle(link, c, log)?;
+                    let out = match job {
+                        ExternJob::Structure(n) => {
+                            collect_output(link, &c.code(b"PTPD", n), b"R PD", c.wait, c.block_s, log, &mut none)?
+                        }
+                        _ => collect_output(link, b"PTCD", b"R *", c.wait, c.block_s, log, &mut none)?,
+                    };
+                    end_stray_output(link, c, &out.end, log)?;
+                    out
                 }
                 ExternJob::Fetch(n) => fetch(link, c, n, log)?,
                 _ => return Ok(ExternReport::fail("interner Fehler")),
@@ -594,7 +659,7 @@ mod tests {
             &mut NoEvents,
             &mut |s| steps.push(s),
             &mut store,
-            &mut IdentChoice::default(),
+            &mut ExternOptions::default(),
         )
         .unwrap();
         assert!(!steps.is_empty());
@@ -664,7 +729,7 @@ mod tests {
             &mut NoEvents,
             &mut |_| {},
             &mut store,
-            &mut IdentChoice::default(),
+            &mut ExternOptions::default(),
         )
         .unwrap();
         assert!(!r.ok && memory(&c) == vec!["10"], "{r:?}");
@@ -692,9 +757,9 @@ mod tests {
         let mut c = machine(&[("10", program("10"))]);
         c.ident_ok = Some(|id: &[u8]| id.len() == 6 && id.starts_with(b"%"));
         let clock = FakeClock::default();
-        let mut ident = IdentChoice::default();
+        let mut ident = ExternOptions::default();
         let mut steps = Vec::new();
-        let go = |c: &mut DncCnc, job: ExternJob, ident: &mut IdentChoice, steps: &mut Vec<String>| {
+        let go = |c: &mut DncCnc, job: ExternJob, ident: &mut ExternOptions, steps: &mut Vec<String>| {
             run_extern(
                 c,
                 &protocol(),
@@ -710,7 +775,7 @@ mod tests {
         };
         let r = go(&mut c, ExternJob::Fetch("10".into()), &mut ident, &mut steps);
         assert!(r.ok, "{r:?}");
-        assert_eq!(ident, IdentChoice { style: IdentStyle::Padded, confirmed: true });
+        assert_eq!(ident.ident, IdentChoice { style: IdentStyle::Padded, confirmed: true });
         let tried: Vec<&String> = c.from_pc.iter().filter(|m| m.starts_with("PTPP")).collect();
         assert_eq!(tried, vec!["PTPP%10", "PTPP  %10", "PTPP%10   "]);
         assert!(steps.iter().any(|s| s.contains("akzeptiert")));
@@ -726,12 +791,52 @@ mod tests {
         // no spelling accepted: every one tried once, then the refusal is reported
         let mut c = machine(&[("10", program("10"))]);
         c.ident_ok = Some(|_: &[u8]| false);
-        let mut ident = IdentChoice::default();
+        let mut ident = ExternOptions::default();
         let r = go(&mut c, ExternJob::Delete("10".into()), &mut ident, &mut steps);
         assert!(!r.ok && r.text.contains("nichts geändert"), "{r:?}");
         assert_eq!(c.from_pc.iter().filter(|m| m.starts_with("PTPP")).count(), IdentStyle::ALL.len());
         assert!(!c.from_pc.iter().any(|m| m.starts_with("R CL")));
-        assert!(!ident.confirmed);
+        assert!(!ident.ident.confirmed);
+    }
+
+    #[test]
+    fn pause_between_requests_and_stray_outputs_are_ended() {
+        // control that repeats the previous request when the next one comes too soon
+        let clock = FakeClock::default();
+        let make = || {
+            let mut c = DncCnc::idle(&protocol(), Arc::new(clock.clone()), &[]);
+            c.memory = Some(BTreeMap::from([("10".to_string(), program("10"))]));
+            c.min_gap = Some(1.0);
+            c
+        };
+        let go = |c: &mut DncCnc, job: ExternJob, pause_s: f64| {
+            let mut options = ExternOptions { pause_s, ..ExternOptions::default() };
+            run_extern(
+                c,
+                &protocol(),
+                &job,
+                &clock,
+                &CancelToken::new(),
+                &mut NoEvents,
+                &mut |_| {},
+                &mut |n, _| Ok(format!("vor_{n}.nc")),
+                &mut options,
+            )
+            .unwrap()
+        };
+        // without a pause: R CL is answered like the fetch before (M RT) – nothing deleted,
+        // the stray output is ended with T BD
+        let mut c = make();
+        let r = go(&mut c, ExternJob::Delete("10".into()), 0.0);
+        assert!(!r.ok, "{r:?}");
+        assert_eq!(memory(&c), vec!["10"]);
+        assert!(c.from_pc.iter().any(|m| m == "T BD"), "{:?}", c.from_pc);
+        // with the pause every job works
+        let mut c = make();
+        let r = go(&mut c, ExternJob::Rename { from: "10".into(), to: "20".into() }, DEFAULT_PAUSE_S);
+        assert!(r.ok, "{r:?}");
+        assert_eq!(memory(&c), vec!["20"]);
+        assert!(!c.from_pc.iter().any(|m| m == "T BD"));
     }
 
     #[test]
@@ -759,7 +864,7 @@ mod tests {
             &mut NoEvents,
             &mut |_| {},
             &mut |_, _| Ok(String::new()),
-            &mut IdentChoice::default(),
+            &mut ExternOptions::default(),
         );
         assert!(err.is_err(), "the tool table is only replaced, never deleted alone");
     }

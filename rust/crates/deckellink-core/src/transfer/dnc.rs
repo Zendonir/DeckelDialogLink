@@ -577,6 +577,11 @@ pub(crate) mod tests {
         /// Identification spelling the control accepts (`PTPP`, `PRPP`, `R CL`); others are
         /// refused with `…F 101` like at the FP2A. `None` = any.
         pub(crate) ident_ok: Option<fn(&[u8]) -> bool>,
+        /// Like the FP2A on 2026-12-03: a request within this many seconds after the last
+        /// telegram is handled as a repeat of the previous request. `None` = no such effect.
+        pub(crate) min_gap: Option<f64>,
+        last_request: Option<Vec<u8>>,
+        last_seen: f64,
         /// Program being read in (`PRPP` … `T FD`).
         receiving: Option<(String, Vec<u8>)>,
         pub(crate) from_pc: Vec<String>,
@@ -610,6 +615,9 @@ pub(crate) mod tests {
                 refuse_fetch: false,
                 memory: None,
                 ident_ok: None,
+                min_gap: None,
+                last_request: None,
+                last_seen: 0.0,
                 receiving: None,
                 from_pc: Vec::new(),
                 open: false,
@@ -698,6 +706,25 @@ pub(crate) mod tests {
 
         fn process(&mut self, message: &[u8]) {
             self.from_pc.push(String::from_utf8_lossy(message).into_owned());
+            let now = self.clock.monotonic();
+            let mut message = message.to_vec();
+            let is_request =
+                [b"PTPP".as_slice(), b"PRPP", b"R CL", b"PTCD", b"PTPD"].iter().any(|c| message.starts_with(c));
+            if is_request {
+                if let (Some(gap), Some(previous)) = (self.min_gap, self.last_request.clone()) {
+                    if now - self.last_seen < gap {
+                        message = previous;
+                    }
+                }
+                self.last_request = Some(message.clone());
+            }
+            self.last_seen = now;
+            let message = message.as_slice();
+            if message == b"T BD" {
+                self.blocks.clear();
+                self.receiving = None;
+                return;
+            }
             if self.process_memory(message) {
                 return;
             }

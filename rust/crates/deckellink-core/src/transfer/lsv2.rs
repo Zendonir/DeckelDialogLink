@@ -331,6 +331,14 @@ impl<'a> Lsv2Link<'a> {
         self.token = token;
     }
 
+    /// Wait `seconds` without sending anything (cancellable).
+    pub fn pause(&mut self, seconds: f64) -> Result<(), LinkError> {
+        if seconds > 0.0 {
+            self.clock.sleep(seconds, Some(&self.token));
+        }
+        self.check()
+    }
+
     fn check(&self) -> Result<(), LinkError> {
         if self.token.is_cancelled() {
             Err(LinkError::Cancelled)

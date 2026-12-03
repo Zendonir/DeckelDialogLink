@@ -4,7 +4,7 @@
 use egui::{RichText, ScrollArea, Ui};
 
 use deckellink_core::appdata::d11_label;
-use deckellink_core::transfer::dnc_extern::{IdentChoice, IdentStyle};
+use deckellink_core::transfer::dnc_extern::{IdentChoice, IdentStyle, DEFAULT_PAUSE_S};
 
 use crate::app::{Action, DeckelApp};
 use crate::extern_app::{ExternAction, ExternDialog};
@@ -84,7 +84,7 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
 /// Spelling of the program identification (unverified): automatic search when reading, or
 /// fixed by the operator.
 fn ident_choice(app: &mut DeckelApp, ui: &mut Ui) {
-    let current = app.ext.ident;
+    let current = app.ext.options.ident;
     let text = if current.confirmed {
         current.style.label()
     } else {
@@ -94,19 +94,27 @@ fn ident_choice(app: &mut DeckelApp, ui: &mut Ui) {
         ui.label(RichText::new("Schreibweise der Programmkennung:").color(DIM));
         egui::ComboBox::from_id_salt("ext-ident").selected_text(text).show_ui(ui, |ui| {
             if ui.selectable_label(!current.confirmed, "automatisch suchen (beim Holen)").clicked() {
-                app.ext.ident = IdentChoice::default();
+                app.ext.options.ident = IdentChoice::default();
             }
             for style in IdentStyle::ALL {
                 let chosen = current.confirmed && current.style == style;
                 if ui.selectable_label(chosen, style.label()).clicked() {
-                    app.ext.ident = IdentChoice { style, confirmed: true };
+                    app.ext.options.ident = IdentChoice { style, confirmed: true };
                 }
             }
         });
     });
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Pause vor jedem Auftrag:").color(DIM));
+        ui.add(egui::DragValue::new(&mut app.ext.options.pause_s).range(0.0..=30.0).speed(0.1).suffix(" s"));
+        if ui.small_button(format!("Standard ({DEFAULT_PAUSE_S} s)")).clicked() {
+            app.ext.options.pause_s = DEFAULT_PAUSE_S;
+        }
+    });
     ui.label(
         RichText::new(
-            "Noch nicht an der FP2A geprüft. „Automatisch“ probiert beim Holen alle Schreibweisen, \
+            "Folgt ein Auftrag zu schnell auf den vorigen, beantwortet die Steuerung den vorigen noch einmal \
+             (beobachtet 03.12.2026). Noch nicht an der FP2A geprüft. „Automatisch“ probiert beim Holen alle Schreibweisen, \
              bis die Steuerung eine annimmt (nur Lesen, nichts wird verändert).",
         )
         .color(DIM),

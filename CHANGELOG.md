@@ -2,6 +2,16 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.10.0-alpha.11] – 2026-12-03
+
+### Beobachtet an der FP2A (0.10.0-alpha.10)
+- **Holen funktioniert:** Die Steuerung nimmt `PTPP%10` und `PTPP%TT` an (Kennung ohne Leerzeichen); Inhaltsverzeichnis und Werkzeugtabelle werden sauber gelesen. `PRPP%20` wurde angenommen (`M RR`), %20 liegt jetzt in der Steuerung.
+- **Aufträge direkt hintereinander gehen schief:** Folgt eine Anforderung unmittelbar auf das Ende der vorigen (Sicherung holen → senden, senden → zurücklesen, holen → löschen), beantwortet die Steuerung die vorige Anforderung noch einmal: `M RT` auf `R CL%10`, `PRPPF 005` auf `PTPP%20`. Einmal stand das Endezeichen 0x04 der vorigen Ausgabe vor dem nächsten Telegramm. Danach hing die Steuerung in einer Ausgabe, und die nächsten Inhaltsverzeichnisse bekamen Programmdaten. Die Sicherheitsregeln haben gegriffen: Nichts wurde gelöscht, %10 und die Werkzeugtabelle sind unverändert, Sicherungen liegen vor.
+
+### Korrigiert (Rust)
+- **Pause vor jedem Auftrag bei DNC extern** (Standard 2 s, unter „Details für die Fehlersuche“ einstellbar). Übrig gebliebene Telegramme werden verworfen.
+- Beginnt die Steuerung eine Ausgabe, die nicht angefordert wurde (z. B. `M RT` auf ein Löschen), beendet DeckelLink sie sofort mit `T BD`, statt sie hängen zu lassen.
+
 ## [Rust 0.10.0-alpha.10] – 2026-12-03
 
 ### Beobachtet an der FP2A (0.10.0-alpha.9)
