@@ -8,9 +8,12 @@
 //!
 //! Implemented here: "Programm auslesen, DNC lokal" (CNC → PC), which only stores data on the
 //! PC: CNC `RDPP`+id → PC `PTPP`+id → CNC `M_RT` → PC `T_NB` → CNC `R_PP`+data … `T_FD`.
-//! A request to read into the CNC (`TDPP`) is declined with `TDPPF` (not ready), unknown
-//! functions are echoed with `F` appended (HB3). Assumptions not yet confirmed at the
-//! machine: `T NB` carries no further text and `R PP` carries the file text unchanged.
+//! Further `RDPP` requests follow for "!!" (every program an own job, HB3 2-5); `T_WA`
+//! (interruption by the CNC) makes the PC wait. A request to read into the CNC (`TDPP`) is
+//! declined with `TDPPF ` (HB3 `TDPPF_`, not ready); an unknown function is answered with its
+//! first four characters plus `F` (HB3 1.). Assumptions not yet confirmed at the machine:
+//! `T NB` carries no further text, `R PP` carries the file text unchanged, the wait for a
+//! further request after `T_FD` ([`NEXT_REQUEST_S`]).
 //!
 //! The `_` in the codes of HB3 stands for a space: observed 2026-12-03, the CNC accepted
 //! `PTPP  %10` (identification of `RDPP` repeated unchanged) and answered `M RT`. Codes are
@@ -135,64 +138,91 @@ pub fn send_message(link: &mut Lsv2Link<'_>, text: &[u8], ack_s: f64) -> Result<
     link.finish()
 }
 
-/// Receive a program the operator outputs at the CNC in "DNC lokal" (CNC → PC). Waits for
-/// the request until cancelled or `wait_s`.
-#[allow(clippy::too_many_arguments)]
-pub fn dnc_output(
-    transport: &mut dyn Transport,
-    protocol: &ProtocolSettings,
+/// Reaction time T_R of HB3: longest wait for the next telegram inside a transfer.
+pub const RESPONSE_S: f64 = 24.0;
+/// After a complete program, wait this long for a further `RDPP` (HB3: "!!" outputs every
+/// program as an own job with a complete protocol). Assumption, uses T_GZ of HB3 (30 s).
+pub const NEXT_REQUEST_S: f64 = 30.0;
+
+/// Not-ready answer to a request (HB3 notation `TDPPF_`, `RDPPF_`): code, `F`, one space.
+pub fn not_ready(code: &[u8]) -> Vec<u8> {
+    let mut answer = code.to_vec();
+    answer.extend_from_slice(b"F ");
+    answer
+}
+
+/// Answer to an unknown function: its first four characters with `F` appended (HB3 1.).
+pub fn unknown_function(telegram: &[u8]) -> Vec<u8> {
+    let (code, _) = split_code(telegram);
+    let mut answer = code.to_vec();
+    answer.push(b'F');
+    answer
+}
+
+/// Wait for a request of the CNC. Answers `TDPP` (read into the CNC, not offered here) with
+/// `TDPPF ` and unknown functions with their first four characters plus `F`. Returns
+/// `Ok(Err(output))` for a declined input request.
+fn wait_request(
+    link: &mut Lsv2Link<'_>,
     wait_s: Option<f64>,
-    clock: &dyn Clock,
-    token: &CancelToken,
-    events: &mut dyn EventSink,
-    log: StepLog<'_>,
-) -> Result<DncOutput, LinkError> {
-    let block_s = ms(protocol.ack_timeout_ms).max(3.0);
-    let response_s = 24.0; // T_R of HB3
-    let mut link = Lsv2Link::new(transport, protocol, clock, token.clone(), events);
-    let request = loop {
-        let Some(request) = receive_message(&mut link, wait_s, block_s)? else {
-            return Err(protocol_error(ErrorKind::Timeout, "Keine Anforderung der CNC.", link.transport_name()));
+    block_s: f64,
+    log: &mut dyn FnMut(String),
+) -> Result<Option<Result<Vec<u8>, DncOutput>>, LinkError> {
+    loop {
+        let Some(request) = receive_message(link, wait_s, block_s)? else {
+            return Ok(None);
         };
         log(format!("CNC → PC: {}", text_of(&request)));
         let (code, rest) = split_code(&request);
         match code {
-            b"RDPP" => break request,
+            b"RDPP" => return Ok(Some(Ok(request))),
             b"TDPP" => {
-                let mut answer = b"TDPPF".to_vec();
-                answer.extend_from_slice(rest);
+                let answer = not_ready(b"TDPP");
                 log(format!("PC → CNC: {} (Einlesen in die CNC wird hier nicht angeboten)", text_of(&answer)));
-                send_message(&mut link, &answer, block_s)?;
-                return Ok(DncOutput {
+                send_message(link, &answer, block_s)?;
+                return Ok(Some(Err(DncOutput {
                     ident: text_of(rest),
                     data: Vec::new(),
                     blocks: 0,
                     end: DncEnd::DeclinedInput(text_of(&request)),
-                });
+                })));
             }
             _ => {
-                let mut answer = request.clone();
-                answer.push(b'F');
+                let answer = unknown_function(&request);
                 log(format!("PC → CNC: {} (unbekannte Funktion, laut HB3 mit F zurück)", text_of(&answer)));
-                send_message(&mut link, &answer, block_s)?;
+                send_message(link, &answer, block_s)?;
             }
         }
-    };
-    let (_, ident) = split_code(&request);
+    }
+}
+
+/// Serve one `RDPP` request: `PTPP`+id, then `T NB` after `M RT` and every `R PP` until
+/// `T FD`, `T BD` or a not-ready answer. `T WA` (interruption by the CNC) is answered with
+/// nothing; the PC waits up to `wait_s` for the CNC to continue.
+fn serve_output(
+    link: &mut Lsv2Link<'_>,
+    request: &[u8],
+    wait_s: Option<f64>,
+    block_s: f64,
+    log: &mut dyn FnMut(String),
+) -> Result<DncOutput, LinkError> {
+    let (_, ident) = split_code(request);
     let mut answer = b"PTPP".to_vec();
     answer.extend_from_slice(ident);
     log(format!("PC → CNC: {}", text_of(&answer)));
-    send_message(&mut link, &answer, block_s)?;
+    send_message(link, &answer, block_s)?;
     let mut output = DncOutput { ident: text_of(ident), data: Vec::new(), blocks: 0, end: DncEnd::Finished };
     let mut expect_ready = true;
+    let mut timeout = Some(RESPONSE_S);
     loop {
-        let Some(message) = receive_message(&mut link, Some(response_s), block_s)? else {
+        let Some(message) = receive_message(link, timeout, block_s)? else {
             return Err(protocol_error(
                 ErrorKind::Timeout,
                 "Keine Antwort der CNC innerhalb der Reaktionszeit (24 s).",
                 link.transport_name(),
             ));
         };
+        timeout = Some(RESPONSE_S);
         let (code, rest) = split_code(&message);
         let code = normalized_code(code);
         let short = if code == b"R PP" { format!("R PP + {} Zeichen", rest.len()) } else { text_of(&message) };
@@ -202,6 +232,11 @@ pub fn dnc_output(
             b"R PP" if !expect_ready => {
                 output.data.extend_from_slice(rest);
                 output.blocks += 1;
+            }
+            b"T WA" => {
+                log("Unterbrechung durch die CNC (T WA) – warte auf Fortsetzung".into());
+                timeout = wait_s;
+                continue;
             }
             b"T FD" => {
                 output.end = DncEnd::Finished;
@@ -221,7 +256,51 @@ pub fn dnc_output(
             }
         }
         log("PC → CNC: T NB".into());
-        send_message(&mut link, b"T NB", block_s)?;
+        send_message(link, b"T NB", block_s)?;
+    }
+}
+
+/// Receive programs the operator outputs at the CNC in "DNC lokal" (CNC → PC). Waits for the
+/// first request until cancelled or `wait_s`; after each complete program it waits
+/// [`NEXT_REQUEST_S`] for a further request (output of several programs with "!!"). A
+/// cancellation after at least one program returns the programs received so far.
+#[allow(clippy::too_many_arguments)]
+pub fn dnc_output(
+    transport: &mut dyn Transport,
+    protocol: &ProtocolSettings,
+    wait_s: Option<f64>,
+    clock: &dyn Clock,
+    token: &CancelToken,
+    events: &mut dyn EventSink,
+    log: StepLog<'_>,
+) -> Result<Vec<DncOutput>, LinkError> {
+    let block_s = ms(protocol.ack_timeout_ms).max(3.0);
+    let mut link = Lsv2Link::new(transport, protocol, clock, token.clone(), events);
+    let mut outputs: Vec<DncOutput> = Vec::new();
+    loop {
+        let wait = if outputs.is_empty() { wait_s } else { Some(NEXT_REQUEST_S) };
+        let request = match wait_request(&mut link, wait, block_s, &mut *log) {
+            Ok(Some(request)) => request,
+            Ok(None) if outputs.is_empty() => {
+                return Err(protocol_error(ErrorKind::Timeout, "Keine Anforderung der CNC.", link.transport_name()));
+            }
+            Err(LinkError::Cancelled) if !outputs.is_empty() => return Ok(outputs),
+            Ok(None) => return Ok(outputs),
+            Err(err) => return Err(err),
+        };
+        let output = match request {
+            Ok(request) => match serve_output(&mut link, &request, wait_s, block_s, &mut *log) {
+                Ok(output) => output,
+                Err(LinkError::Cancelled) if !outputs.is_empty() => return Ok(outputs),
+                Err(err) => return Err(err),
+            },
+            Err(declined) => declined,
+        };
+        let finished = output.end == DncEnd::Finished;
+        outputs.push(output);
+        if !finished {
+            return Ok(outputs);
+        }
     }
 }
 
@@ -248,6 +327,12 @@ pub(crate) mod tests {
         waiting_ack1: bool,
         received: Option<Vec<u8>>,
         blocks: VecDeque<Vec<u8>>,
+        /// Further programs ("!!"): request and blocks, started after `T FD`.
+        next: VecDeque<(Vec<u8>, Vec<Vec<u8>>)>,
+        /// Send `T WA` before the first data block.
+        pub(crate) interrupt: bool,
+        /// Telegram sent after the PC answered an unknown function with `F`.
+        pub(crate) after_f: Option<Vec<u8>>,
         pub(crate) from_pc: Vec<String>,
         open: bool,
     }
@@ -269,9 +354,16 @@ pub(crate) mod tests {
                 waiting_ack1: false,
                 received: None,
                 blocks: blocks.iter().map(|b| b.to_vec()).collect(),
+                next: VecDeque::new(),
+                interrupt: false,
+                after_f: None,
                 from_pc: Vec::new(),
                 open: false,
             }
+        }
+
+        pub(crate) fn then(&mut self, request: &[u8], blocks: &[&[u8]]) {
+            self.next.push_back((request.to_vec(), blocks.iter().map(|b| b.to_vec()).collect()));
         }
 
         fn kick(&mut self) {
@@ -288,13 +380,26 @@ pub(crate) mod tests {
             if message.starts_with(b"PTPP") {
                 self.pending.push_back(b"M RT".to_vec());
             } else if message == b"T NB" {
+                if std::mem::take(&mut self.interrupt) {
+                    self.pending.push_back(b"T WA 12".to_vec());
+                }
                 match self.blocks.pop_front() {
                     Some(block) => {
                         let mut t = b"R PP".to_vec();
                         t.extend_from_slice(&block);
                         self.pending.push_back(t);
                     }
-                    None => self.pending.push_back(b"T FD".to_vec()),
+                    None => {
+                        self.pending.push_back(b"T FD".to_vec());
+                        if let Some((request, blocks)) = self.next.pop_front() {
+                            self.pending.push_back(request);
+                            self.blocks = blocks.into();
+                        }
+                    }
+                }
+            } else if message.len() == CODE_LEN + 1 && message.ends_with(b"F") {
+                if let Some(next) = self.after_f.take() {
+                    self.pending.push_back(next);
                 }
             }
         }
@@ -385,9 +490,11 @@ pub(crate) mod tests {
         );
         cnc.open().unwrap();
         let mut steps = Vec::new();
-        let result =
+        let results =
             dnc_output(&mut cnc, &p, Some(10.0), &clock, &CancelToken::new(), &mut NoEvents, &mut |s| steps.push(s))
                 .unwrap();
+        assert_eq!(results.len(), 1);
+        let result = &results[0];
         assert_eq!(result.end, DncEnd::Finished, "{steps:?}");
         assert_eq!(result.ident, "  %10");
         assert_eq!(result.blocks, 2);
@@ -401,10 +508,38 @@ pub(crate) mod tests {
         let p = protocol();
         let mut cnc = DncCnc::new(&p, Arc::new(clock.clone()), b"TDPP  %99", &[]);
         cnc.open().unwrap();
-        let result =
+        let results =
             dnc_output(&mut cnc, &p, Some(10.0), &clock, &CancelToken::new(), &mut NoEvents, &mut |_| {}).unwrap();
-        assert!(matches!(result.end, DncEnd::DeclinedInput(_)));
-        assert_eq!(cnc.from_pc, vec!["TDPPF  %99"]);
+        assert!(matches!(results[0].end, DncEnd::DeclinedInput(_)));
+        assert_eq!(cnc.from_pc, vec!["TDPPF "]);
+    }
+
+    #[test]
+    fn several_programs_interruption_and_unknown_function() {
+        let clock = FakeClock::default();
+        let p = protocol();
+        let mut cnc = DncCnc::new(&p, Arc::new(clock.clone()), b"XYZW 1", &[b"%1\r\n?\r\n0000\r\n"]);
+        cnc.after_f = Some(b"RDPP  %1".to_vec());
+        cnc.interrupt = true;
+        cnc.then(b"RDPP  %2", &[b"%2\r\n?\r\n0000\r\n"]);
+        cnc.open().unwrap();
+        let mut steps = Vec::new();
+        let results =
+            dnc_output(&mut cnc, &p, Some(60.0), &clock, &CancelToken::new(), &mut NoEvents, &mut |s| steps.push(s))
+                .unwrap();
+        assert_eq!(results.len(), 2, "{steps:?}");
+        assert_eq!(results[0].ident, "  %1");
+        assert_eq!(results[1].ident, "  %2");
+        assert!(results.iter().all(|r| r.end == DncEnd::Finished && r.blocks == 1));
+        assert_eq!(cnc.from_pc, vec!["XYZWF", "PTPP  %1", "T NB", "T NB", "PTPP  %2", "T NB", "T NB"]);
+        assert!(steps.iter().any(|s| s.contains("T WA")), "{steps:?}");
+    }
+
+    #[test]
+    fn helpers_follow_hb3_notation() {
+        assert_eq!(not_ready(b"RDPP"), b"RDPPF ");
+        assert_eq!(unknown_function(b"ABCD  %10"), b"ABCDF");
+        assert_eq!(normalized_code(b"M_RT"), b"M RT");
     }
 
     #[test]

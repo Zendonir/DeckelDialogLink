@@ -2,6 +2,14 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.10.0-alpha.6] – 2026-12-03
+
+### Geändert (Rust): DNC lokal Auslesen genau nach Steuerungshandbuch 3
+- „!!“: Jedes Programm kommt als eigener Auftrag (`RDPP` … `T FD`); DeckelLink nimmt alle nacheinander an und speichert sie einzeln (`….nc`, `…_2.nc`, …). Nach `T FD` wartet DeckelLink 30 s auf eine weitere Anforderung; F8 STOPP beendet früher und behält die empfangenen Programme.
+- `T WA` (Unterbrechung durch die Steuerung) bricht nicht mehr ab; DeckelLink wartet auf die Fortsetzung.
+- Einlesen-Anforderung (`TDPP`) wird wie im Handbuch mit `TDPPF ` (nicht bereit) beantwortet, unbekannte Funktionen mit ihren ersten 4 Zeichen plus `F`.
+- Abläufe Einlesen, Auslesen und Nachladen aus dem Handbuch in `docs/DIALOG11.md` festgehalten.
+
 ## [Rust 0.10.0-alpha.5] – 2026-12-03
 
 ### Korrigiert (Rust)

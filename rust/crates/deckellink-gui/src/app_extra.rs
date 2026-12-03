@@ -338,7 +338,7 @@ impl DeckelApp {
         match result {
             Ok(report) => {
                 self.debug_summary = report.summary();
-                if let Some(data) = &report.data_file {
+                for data in &report.data_files {
                     self.log.info(format!("DNC: Programm empfangen und gespeichert: {}", data.display()));
                 }
                 let text = format!(

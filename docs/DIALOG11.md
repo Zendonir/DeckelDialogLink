@@ -48,6 +48,15 @@ CNC → PC  EOT
 
 **DNC-Protokoll laut Steuerungshandbuch 3** (Zusammenfassung aus PR #1): Auslesen, DNC lokal: Steuerung `RDPP`+Kennung → PC `PTPP`+Kennung → Steuerung `M_RT` → PC `T_NB` → Steuerung `R_PP`+Daten … `T_FD`. Einlesen, DNC lokal: Steuerung `TDPP`+Kennung → PC `PRPP`+Kennung (nicht bereit: `TDPPF`) → Steuerung `M_RR` → PC `R_PP`+Daten → Steuerung `T_NB` … → PC `T_FD`. Unbekannte Funktionen werden mit angehängtem `F` zurückgesendet; Abbruch mit `T_BD`. DeckelLink setzt seit 0.10.0-alpha.4 den Ablauf **Auslesen, DNC lokal** als Debug-Test um. **Beobachtet 13:17 (0.10.0-alpha.4):** Die Steuerung hat `PTPP  %10` (Kennung aus `RDPP` unverändert wiederholt) angenommen und mit dem Telegramm `M RT` geantwortet. Der Unterstrich in den Kennungen des Handbuchs steht also für ein **Leerzeichen** (`M_RT` = `M RT`, `T_NB` = `T NB`, `R_PP` = `R PP`, `T_FD` = `T FD`). Ab 0.10.0-alpha.5 sendet DeckelLink die Kennungen mit Leerzeichen. Noch zu prüfen: `T NB` trägt keinen weiteren Text, `R PP` enthält den Dateitext unverändert.
 
+**Genaue Abläufe laut Steuerungshandbuch 3, Abschnitt 2 (vom Benutzer bereitgestellt):** Zeichenerklärung: `_` = ein Leerzeichen, `__` = zwei Leerzeichen, `##` = Kennung, `....` = Daten, `fn` = Fehlernummer.
+- **Auslesen, DNC lokal (2-5):** Steuerung `RDPP__##` → PC `PTPP##` (nicht bereit: `RDPPF_`) → Steuerung `M_RT__` (nicht bereit: `PTPPF_fn`) → PC `T_NB` (nicht bereit/Speicher voll: `T_BD`) → Steuerung `R_PP....` (Anfang/unvollständig; danach wieder PC `T_NB`) | `T_FD` (vollständig) | `T_BD fn` (Handabbruch oder Fehler) | `T_WA fn` (Unterbrechung durch die Steuerung; der PC wartet). Bei „!!“ wird jedes Programm als eigener Auftrag mit vollständigem Protokoll ausgegeben.
+- **Einlesen, DNC lokal (2-4):** Steuerung `TDPP__##` → PC `PRPP##` (nicht bereit: `TDPPF_`) → Steuerung `M_RR__` (nicht bereit: `PRPPF_fn`) → PC `R_PP....` | `T_FD` | `T_BD` → Steuerung `T_NB` | `T_BD fn` | `T_WA`. „%“, „%!“, „%%!“ und „!!“ sind nicht zulässig.
+- **Nachladen (2-6):** wie Einlesen; bei vollem Speicher sendet die Steuerung `T_WA`, bei wieder freiem Speicher `T_NB`.
+- **Unbekannte Funktion (Abschnitt 1):** die ersten 4 Zeichen werden mit angehängtem `F` als Telegramm zurückgesendet.
+- **LSV2 (Kapitel 3):** höchstens 126 Zeichen je Telegramm, 3 Wiederholungen; T_A 3 s, T_B 3 s, T_R 24 s, T_GZ 30 s.
+
+DeckelLink 0.10.0-alpha.6 setzt **Auslesen** danach um (Debug-Test): `T WA` → warten, mehrere Programme bei „!!“ (je Programm eine Datei), Einlesen-Anforderung → `TDPPF ` (nicht bereit), unbekannte Funktion → erste 4 Zeichen + `F`. Annahme: Nach `T FD` wartet DeckelLink 30 s (T_GZ) auf eine weitere Anforderung. Einlesen und Nachladen über DNC lokal sind noch nicht umgesetzt.
+
 ## Schnittstelle
 
 Die DIALOG 11 besitzt eine serielle V.24/RS-232-Schnittstelle zur Programmübertragung. Steckerform, Pinbelegung und konkrete Parameter hängen von Ausstattung, Softwarestand und Maschinenparametern ab und sind hier **nicht** festgelegt (siehe [CABLE.md](CABLE.md)).

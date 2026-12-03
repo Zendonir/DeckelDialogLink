@@ -74,6 +74,15 @@ impl DebugFiles {
     pub fn for_raw(raw: &Path) -> Self {
         Self { raw: raw.to_path_buf(), timeline: raw.with_extension("log.txt"), data: raw.with_extension("nc") }
     }
+
+    /// Data file of the `index`-th program of a DNC recording (`…_2.nc` from the second on).
+    pub fn data_path(&self, index: usize) -> PathBuf {
+        if index == 0 {
+            return self.data.clone();
+        }
+        let stem = self.data.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        self.data.with_file_name(format!("{stem}_{}.nc", index + 1))
+    }
 }
 
 /// Counters of a debug recording.
@@ -93,8 +102,8 @@ pub struct DebugReport {
     pub limit_reached: bool,
     /// Result of the DNC exchange (German lines), DNC mode only.
     pub dnc: Vec<String>,
-    /// File with the received program data, DNC mode only.
-    pub data_file: Option<PathBuf>,
+    /// Files with the received program data (one per program), DNC mode only.
+    pub data_files: Vec<PathBuf>,
 }
 
 impl DebugReport {
@@ -424,20 +433,23 @@ fn run_dnc(
     }
     let mut report = s.report;
     match result {
-        Ok(output) => {
-            report.dnc.push(format!("DNC: Kennung '{}', {} Datenblöcke (R_PP)", output.ident, output.blocks));
-            report.dnc.push(match &output.end {
-                DncEnd::Finished => "DNC: Ende T_FD – Übertragung vollständig".to_string(),
-                DncEnd::Aborted(text) => format!("DNC: Ende ohne T_FD – {text}"),
-                DncEnd::DeclinedInput(text) => {
-                    format!("DNC: Einlesen-Anforderung '{text}' mit TDPPF abgelehnt (hier nicht angeboten)")
+        Ok(outputs) => {
+            for (index, output) in outputs.iter().enumerate() {
+                report.dnc.push(format!("DNC: Kennung '{}', {} Datenblöcke (R_PP)", output.ident, output.blocks));
+                report.dnc.push(match &output.end {
+                    DncEnd::Finished => "DNC: Ende T_FD – Übertragung vollständig".to_string(),
+                    DncEnd::Aborted(text) => format!("DNC: Ende ohne T_FD – {text}"),
+                    DncEnd::DeclinedInput(text) => {
+                        format!("DNC: Einlesen-Anforderung '{text}' mit TDPPF abgelehnt (hier nicht angeboten)")
+                    }
+                });
+                if !output.data.is_empty() {
+                    let path = files.data_path(index);
+                    let mut file = create(&path)?;
+                    file.write_all(&output.data).map_err(|e| file_error(&path, &e))?;
+                    report.dnc.push(format!("DNC: Daten gespeichert in {}", path.display()));
+                    report.data_files.push(path);
                 }
-            });
-            if !output.data.is_empty() {
-                let mut file = create(&files.data)?;
-                file.write_all(&output.data).map_err(|e| file_error(&files.data, &e))?;
-                report.dnc.push(format!("DNC: Daten gespeichert in {}", files.data.display()));
-                report.data_file = Some(files.data.clone());
             }
         }
         Err(LinkError::Cancelled) => report.dnc.push("DNC: vom Benutzer beendet".into()),
