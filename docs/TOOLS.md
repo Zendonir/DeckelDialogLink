@@ -29,7 +29,7 @@ Beim Senden einer Werkzeugdatei zeigt der Bestätigungsdialog zusätzlich:
 
 
 In der Rust-Version gilt zusätzlich:
-- **Werkzeugdatei erzeugen** (F6) schreibt die Datei aus der Vorlage als neue Datei in den Export-Ordner und lädt sie auf der Seite **2 Einlesen / Nachladen**. Gesendet wird erst nach der Bestätigung; der Dialog warnt, dass Werkzeugdaten in der Steuerung überschrieben werden.
+- **Werkzeugdatei erzeugen** (F6) schreibt die Datei aus der Vorlage als neue Datei in den Export-Ordner und lädt sie auf der Seite **2 Senden PC → CNC**. Gesendet wird erst nach der Bestätigung; der Dialog warnt, dass Werkzeugdaten in der Steuerung überschrieben werden.
 - Dieselbe Vorlage wird zum **Einlesen** einer von der Steuerung ausgegebenen Werkzeugdatei verwendet (gemessene Längen, Reiter CamCraft, Schritt 3).
 
 ## Werkzeugaustausch mit CamCraft

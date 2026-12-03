@@ -218,7 +218,7 @@ fn tool_template(app: &mut DeckelApp, ui: &mut Ui) {
             let ready = app.lib.template.configured() && !app.lib.tools.is_empty();
             if ui
                 .add_enabled(ready, egui::Button::new("Werkzeugdatei erzeugen → Senden"))
-                .on_hover_text("Erzeugt die Datei aus der Vorlage und lädt sie auf der Seite Senden")
+                .on_hover_text("Erzeugt die Datei aus der Vorlage und lädt sie auf der Seite „Senden PC → CNC“")
                 .clicked()
             {
                 app.push(Action::Lib(LibAction::ToolExport));

@@ -28,9 +28,9 @@ pub enum TaskKind {
 impl TaskKind {
     pub fn label(self) -> &'static str {
         match self {
-            TaskKind::Send => "Senden",
+            TaskKind::Send => "Senden PC → CNC",
             TaskKind::DripFeed => "Nachladebetrieb",
-            TaskKind::Receive => "Empfangen",
+            TaskKind::Receive => "Empfangen CNC → PC",
             TaskKind::ParamRead => "Parameter auslesen",
             TaskKind::ParamWrite => "Parameter schreiben",
             TaskKind::Loopback => "Loopback-Test",

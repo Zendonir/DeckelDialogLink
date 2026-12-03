@@ -66,8 +66,8 @@ impl Page {
 
     pub fn label(self) -> &'static str {
         match self {
-            Page::Receive => "Auslesen (CNC → PC)",
-            Page::Transfer => "Einlesen / Nachladen",
+            Page::Receive => "Empfangen CNC → PC",
+            Page::Transfer => "Senden PC → CNC",
             Page::Programs => "Empfangene Dateien",
             Page::Parameters => "Maschinenparameter",
             Page::Tools => "Werkzeuge",
@@ -121,6 +121,8 @@ pub enum Action {
     ParamConfirmWrite,
     CloseDialog,
     SelectProfile(String),
+    /// Profile for machine parameters ("" = same as the active profile).
+    SelectParamProfile(String),
     ImportProfileDialog,
     ImportProfile(PathBuf),
     SaveConfig,
@@ -397,9 +399,18 @@ impl DeckelApp {
         evaluate_receive_gate(self.simulation(), &self.target(), self.busy())
     }
 
+    /// Profile for machine parameters (own setting, otherwise the active profile).
+    pub fn param_profile(&self) -> Profile {
+        if self.config.parameter_profile_id.is_empty() {
+            return self.profile.clone();
+        }
+        self.store.get(&self.config.parameter_profile_id).cloned().unwrap_or_else(|| self.profile.clone())
+    }
+
     pub fn parameter_gate(&self) -> ParameterWriteGate {
+        let profile = self.param_profile();
         evaluate_parameter_write_gate(&GateInput {
-            profile: &self.profile,
+            profile: &profile,
             session_unlocked: self.param.unlocked,
             candidate: self.param.candidate.as_ref(),
             backup: self.param.backup.as_ref(),
@@ -574,6 +585,7 @@ impl DeckelApp {
                 }
             }
             Action::SelectProfile(id) => self.select_profile(&id),
+            Action::SelectParamProfile(id) => self.select_param_profile(&id),
             Action::ImportProfileDialog => {
                 let picked =
                     rfd::FileDialog::new().set_title("Profil importieren").add_filter("Profile", &["json"]).pick_file();
@@ -1021,7 +1033,7 @@ impl DeckelApp {
             self.message = Some(format!("Parameter auslesen nicht möglich: {}", gate.reason_text()));
             return;
         }
-        let profile = self.profile.clone();
+        let profile = self.param_profile();
         let mut transport = self.transport(&profile, Purpose::ParamRead);
         let archive = ParameterArchive::new(&self.paths.root);
         self.param.error = None;
@@ -1073,7 +1085,7 @@ impl DeckelApp {
                     path_name: name,
                     data: program.normalized.clone(),
                     read_at: SystemClock::default().now(),
-                    profile_id: self.profile.id.clone(),
+                    profile_id: self.param_profile().id,
                     port: self.port_label(),
                     complete,
                 });
@@ -1104,7 +1116,7 @@ impl DeckelApp {
     fn select_parameter_file(&mut self, path: &Path) {
         match std::fs::read(path) {
             Ok(data) => {
-                let candidate = ParameterCandidate::new(file_name(path), data, &self.profile);
+                let candidate = ParameterCandidate::new(file_name(path), data, &self.param_profile());
                 self.log.info(format!(
                     "Parameterdatei zum Schreiben gewählt: {} ({} Bytes, SHA-256 {}, Fehler {})",
                     candidate.name,
@@ -1168,10 +1180,10 @@ impl DeckelApp {
             diff.summary(),
             if self.simulation() { "Simulation" } else { "REAL" },
             self.port_label(),
-            self.profile.id
+            self.param_profile().id
         ));
         let written = candidate.data.clone();
-        let profile = self.profile.clone();
+        let profile = self.param_profile();
         let mut transport = self.transport(&profile, Purpose::ParamWrite);
         self.param.error = None;
         self.param.progress = None;
@@ -1220,10 +1232,24 @@ impl DeckelApp {
             self.load_file(&path);
         }
         if let Some(candidate) = self.param.candidate.take() {
-            self.param.candidate = Some(ParameterCandidate::new(candidate.name, candidate.data, &self.profile));
+            self.param.candidate = Some(ParameterCandidate::new(candidate.name, candidate.data, &self.param_profile()));
         }
         self.extra.draft = None;
         self.load_commissioning();
+    }
+
+    pub fn select_param_profile(&mut self, id: &str) {
+        if self.busy() || (!id.is_empty() && self.store.get(id).is_none()) {
+            return;
+        }
+        self.config.parameter_profile_id = id.to_string();
+        self.save_config();
+        let profile = self.param_profile();
+        self.log.info(format!("Profil für Maschinenparameter: {}", profile.id));
+        // backups and candidates belong to the profile they were made with
+        if let Some(candidate) = self.param.candidate.take() {
+            self.param.candidate = Some(ParameterCandidate::new(candidate.name, candidate.data, &profile));
+        }
     }
 
     pub fn import_profile(&mut self, path: &Path) {

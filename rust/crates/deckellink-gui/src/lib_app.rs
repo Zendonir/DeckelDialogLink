@@ -146,8 +146,10 @@ impl DeckelApp {
         match result {
             Ok(path) => {
                 self.lib.exported.push(path.clone());
-                self.lib.tool_status =
-                    Some((true, format!("Werkzeugdatei erzeugt: {} – auf der Seite Senden geladen.", path.display())));
+                self.lib.tool_status = Some((
+                    true,
+                    format!("Werkzeugdatei erzeugt: {} – auf der Seite „Senden PC → CNC“ geladen.", path.display()),
+                ));
                 self.load_file(&path);
                 self.page = Page::Transfer;
                 Some(path)

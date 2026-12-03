@@ -51,8 +51,8 @@ rust/
 `deckellink` (unter Windows `deckellink.exe`) ist bewusst schlank gehalten (Entscheidung des Benutzers vom 03.12.2026): Daten sauber auslesen und einlesen, Maschinenparameter, Werkzeuge (mit CamCraft), Nachladebetrieb, Grafik-Simulator und Debug-Werkzeuge. Einen Simulationsmodus gibt es nicht mehr – das Programm arbeitet immer mit der eingestellten Schnittstelle.
 
 **Seitentasten:**
-1. **Auslesen (CNC → PC)** – Startseite. F1 Empfang starten, dann an der CNC die Ausgabe auslösen. Jede empfangene Datei wird neu gespeichert (nie überschrieben), die Rohbytes zusätzlich unter `raw/`.
-2. **Einlesen / Nachladen** – Datei öffnen, prüfen, mit Bestätigung an die Maschine senden; Nachladebetrieb (nur LSV2-Profil) mit Live-Ansicht und Laufzeit.
+1. **Empfangen CNC → PC** – Startseite. F1 Empfangen, dann an der CNC die Ausgabe auslösen. Jede empfangene Datei wird neu gespeichert (nie überschrieben), die Rohbytes zusätzlich unter `raw/`.
+2. **Senden PC → CNC** (Einlesen / Nachladen an der CNC) – Datei öffnen, prüfen, mit Bestätigung an die Maschine senden; Nachladebetrieb (nur LSV2-Profil) mit Live-Ansicht und Laufzeit.
 3. **Empfangene Dateien** – Empfangsarchiv; jede Datei kann zum Senden geladen werden.
 4. **Maschinenparameter** – Auslesen und Schreiben mit allen Schreibsperren.
 5. **Werkzeuge** – Werkzeugtabelle, Vorlage der Werkzeugdatei (Format nicht verifiziert), Reiter CamCraft.

@@ -113,13 +113,8 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
                 key("DATEI\nÖFFNEN", Action::OpenFileDialog, idle),
                 key("PRÜFEN", Action::Recheck, idle && app.program.is_some()),
                 key("EMPFANGENE\nDATEIEN", Action::Navigate(Page::Programs), true),
-                key("AUSLESEN", Action::Navigate(Page::Receive), true),
-                styled(
-                    "AN MASCHINE\nSENDEN",
-                    Action::RequestSend { drip_feed: false },
-                    gate.allowed,
-                    KeyStyle::Transfer,
-                ),
+                key("EMPFANGEN\nCNC → PC", Action::Navigate(Page::Receive), true),
+                styled("SENDEN\nPC → CNC", Action::RequestSend { drip_feed: false }, gate.allowed, KeyStyle::Transfer),
                 if app.profile.protocol.is_lsv2() {
                     key("NACHLADE-\nBETRIEB", Action::RequestSend { drip_feed: true }, gate.allowed)
                 } else {
@@ -132,7 +127,7 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
         Page::Receive => {
             let stored = app.receive_summary.as_ref().and_then(|s| s.stored_path.clone());
             [
-                styled("EMPFANG\nSTARTEN", Action::StartReceive, app.receive_gate().allowed, KeyStyle::Transfer),
+                styled("EMPFANGEN\nCNC → PC", Action::StartReceive, app.receive_gate().allowed, KeyStyle::Transfer),
                 stored.map(|path| Softkey {
                     label: "ZUM SENDEN\nLADEN".into(),
                     action: Action::LoadArchived(path),
@@ -147,7 +142,7 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
                 } else {
                     key("DNC-\nEMPFANG", Action::ToggleDnc, idle && app.profile.protocol.is_lsv2())
                 },
-                None,
+                key("SENDEN\nPC → CNC", Action::Navigate(Page::Transfer), true),
                 cancel,
             ]
         }
@@ -292,7 +287,7 @@ fn tools_softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
             ToolsView::Tools => key("CAMCRAFT", t(ToolAction::View(ToolsView::CamCraft)), true),
             ToolsView::CamCraft => key("WERKZEUG-\nTABELLE", t(ToolAction::View(ToolsView::Tools)), true),
         },
-        key("AUSLESEN", Action::Navigate(Page::Receive), true),
+        key("EMPFANGEN\nCNC → PC", Action::Navigate(Page::Receive), true),
     ]
 }
 
@@ -835,7 +830,7 @@ fn receive_page(app: &mut DeckelApp, ui: &mut Ui) {
                 ("Fehler", "nur % ohne Nummer → 5208: Syntaxfehler".into()),
             ],
         );
-        ui.label(RichText::new("Erst hier F1 EMPFANG STARTEN, dann an der CNC START drücken.").color(DIM));
+        ui.label(RichText::new("Erst hier F1 EMPFANGEN CNC → PC, dann an der CNC START drücken.").color(DIM));
         if app.profile.protocol.is_lsv2() {
             ui.label(
                 RichText::new(
@@ -856,7 +851,7 @@ fn receive_page(app: &mut DeckelApp, ui: &mut Ui) {
             ));
             ui.label(
                 RichText::new(
-                    "Einlesen in die CNC und Nachladen: Datei auf Seite 1 laden und mit SENDEN bzw. NACHLADEN \
+                    "Einlesen in die CNC und Nachladen: Datei auf der Seite „Senden PC → CNC“ laden und mit SENDEN bzw. NACHLADEN \
                      bestätigen – erst dann beantwortet DeckelLink eine Anforderung der CNC (TDPP).",
                 )
                 .color(DIM),
@@ -864,7 +859,7 @@ fn receive_page(app: &mut DeckelApp, ui: &mut Ui) {
         });
     }
     screen_box(ui, "Empfang", |ui| {
-        ui.label("Ablauf: F1 EMPFANG STARTEN, danach die Programmausgabe an der CNC auslösen.");
+        ui.label("Ablauf: F1 EMPFANGEN CNC → PC, danach die Programmausgabe an der CNC auslösen.");
         ui.label(
             RichText::new("Empfangene Programme werden als neue Datei gespeichert - nie überschrieben.").color(DIM),
         );
@@ -975,6 +970,15 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
     ui.label(RichText::new(
         "Parameter nur als Datei: Auslesen nach Start der Parameterausgabe an der CNC, Schreiben nur in eine an der CNC freigegebene Parametereingabe. Format der DIALOG 11 nicht verifiziert.",
     ).color(DIM));
+    let param_profile = app.param_profile();
+    ui.label(
+        RichText::new(format!(
+            "Profil für Parameter: {} ({}) – änderbar unter 7 Einstellungen",
+            param_profile.display_name,
+            param_profile.serial.summary()
+        ))
+        .color(CYAN),
+    );
     ui.add_space(6.0);
     ui.columns(2, |cols| {
         let [left, right] = cols else { return };
@@ -1280,7 +1284,31 @@ fn settings_page(app: &mut DeckelApp, ui: &mut Ui) {
             }
         });
     });
-    screen_box(ui, "Profil (F3 Bearbeiten  F4 Kopieren  F5 Löschen  F6 Export  F7 Import)", |ui| {
+    screen_box(ui, "Profil Maschinenparameter", |ui| {
+        ui.add_enabled_ui(!app.busy(), |ui| {
+            let current = app.config.parameter_profile_id.clone();
+            let label =
+                if current.is_empty() { "wie Normalbetrieb".to_string() } else { app.param_profile().display_name };
+            egui::ComboBox::from_id_salt("param-profile").selected_text(label).width(480.0).show_ui(ui, |ui| {
+                if ui.selectable_label(current.is_empty(), "wie Normalbetrieb").clicked() {
+                    app.push(Action::SelectParamProfile(String::new()));
+                }
+                for profile in app.store.profiles().to_vec() {
+                    if ui.selectable_label(profile.id == current, &profile.display_name).clicked() {
+                        app.push(Action::SelectParamProfile(profile.id.clone()));
+                    }
+                }
+            });
+        });
+        ui.label(
+            RichText::new(
+                "Für Parameter auslesen und schreiben, z. B. Gerät 5 (RS232 4800 7E1), während Programme über \
+                 Gerät 6 (DNC) laufen. Gleiche Schnittstelle, eigene Übertragungseinstellungen.",
+            )
+            .color(DIM),
+        );
+    });
+    screen_box(ui, "Profil Normalbetrieb – Programme senden und empfangen (F3 Bearbeiten  F4 Kopieren  F5 Löschen  F6 Export  F7 Import)", |ui| {
         ui.add_enabled_ui(!app.busy(), |ui| {
             egui::ComboBox::from_id_salt("profile")
                 .selected_text(app.profile.display_name.clone())
@@ -1493,6 +1521,11 @@ fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack:
                  DATEN-TRANSFER → Einlesen, Gerät 6, freie Programmnummer (z. B. %99), START. Die Datei wird \
                  genau einmal übertragen."
             });
+            ui.label(
+                "Programmnummer: Fordert die CNC eine andere Nummer an als im Dateikopf steht (z. B. %99 statt \
+                 %10), passt DeckelLink die Kopfzeilen beim Senden an und berechnet die Prüfsummen neu. Die \
+                 Originaldatei bleibt unverändert; stimmt eine Prüfsumme der Datei nicht, wird abgelehnt.",
+            );
         });
     }
     ui.add_space(4.0);

@@ -2,6 +2,7 @@
 
 pub mod analyzer;
 pub mod checks;
+pub mod d11;
 pub mod linemap;
 pub mod transformer;
 

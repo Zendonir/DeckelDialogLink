@@ -13,7 +13,7 @@
 use crate::clock::{CancelToken, Clock};
 use crate::error::UserFacingError;
 use crate::model::Profile;
-use crate::nc::TransformResult;
+use crate::nc::{d11, TransformResult};
 use crate::storage::sha256_hex;
 use crate::transfer::dnc::{
     decline, serve_input, serve_output, wait_request, DncEnd, DncInput, DncOutput, Request, NEXT_REQUEST_S,
@@ -130,6 +130,27 @@ impl<'a> DncProgramSender<'a> {
     }
 }
 
+/// Program data for the requested identification `ident` (`  %99`). A DIALOG 11 file whose
+/// heads name another program is renumbered on a copy when both names are program numbers;
+/// otherwise (e.g. `%TT` requested, `%10` in the file) the request is refused with a reason.
+/// Files without head lines are sent unchanged.
+pub fn adapt_program_name(ident: &str, data: &[u8]) -> Result<(Vec<u8>, Option<String>), String> {
+    let names = d11::program_names(data);
+    let Some(file_name) = names.first() else { return Ok((data.to_vec(), None)) };
+    let requested = d11::requested_name(ident);
+    let Some(requested) = requested.filter(|r| r != file_name) else { return Ok((data.to_vec(), None)) };
+    if names.iter().any(|n| n != file_name) {
+        return Err(format!("Datei enthält mehrere Programme ({}) – CNC fordert %{requested} an", names.join(", ")));
+    }
+    let numeric = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if !numeric(file_name) || !numeric(&requested) {
+        return Err(format!("CNC fordert %{requested} an, die Datei enthält %{file_name}"));
+    }
+    let r = d11::renumber(data, file_name, &requested)?;
+    let line = format!("Programmnummer %{} → %{} angepasst ({} Prüfsummen neu berechnet)", r.from, r.to, r.parts);
+    Ok((r.data, Some(line)))
+}
+
 fn run_send(
     link: &mut Lsv2Link<'_>,
     profile: &Profile,
@@ -176,6 +197,24 @@ fn run_send(
                 }
             }
             Request::Input(text) => {
+                // live renumbering: the CNC names the program it reads in (TDPP %99); the file
+                // heads (%10…) are adapted on a copy, checksums recomputed
+                let data = match adapt_program_name(&request.ident(), &payload.data) {
+                    Ok((data, line)) => {
+                        if let Some(line) = line {
+                            note(link, line);
+                        }
+                        data
+                    }
+                    Err(reason) => {
+                        let mut log = |s: String| log_lines.push(s);
+                        decline(link, &request, block_s, &reason, &mut log)?;
+                        for line in log_lines.drain(..) {
+                            note(link, line);
+                        }
+                        return Err(protocol_error(ErrorKind::Lsv2Protocol, reason, link.transport_name()));
+                    }
+                };
                 link.emit(Event::SendState(if drip_feed { SendState::DripFeeding } else { SendState::Sending }));
                 tracker.start(clock.monotonic());
                 link.emit(Event::Progress(tracker.snapshot(clock.monotonic())));
@@ -190,8 +229,7 @@ fn run_send(
                     let p = tracker.advance(bytes.saturating_sub(tracker.bytes_done), clock.monotonic());
                     l.emit(Event::Progress(p));
                 };
-                let result =
-                    serve_input(link, text, &payload.data, max_text, wa_wait, block_s, &mut log, &mut progress);
+                let result = serve_input(link, text, &data, max_text, wa_wait, block_s, &mut log, &mut progress);
                 for line in live.take() {
                     note(link, line);
                 }
@@ -508,5 +546,43 @@ mod tests {
         let result = DncProgramSender::new(&mut cnc, &p, &clock, &token, &mut events, false).send(&payload(b"%1\r\n"));
         assert_eq!(result.state, SendState::Failed);
         assert_eq!(cnc.from_pc, vec!["RDPPF "]);
+    }
+
+    #[test]
+    fn sender_renumbers_to_requested_program() {
+        let clock = FakeClock::default();
+        let p = profile();
+        let mut cnc = DncCnc::new(&p.protocol, Arc::new(clock.clone()), b"TDPP  %99", &[]);
+        let part = b"%10   ( -D11-000028- - - )\r\nN10 G54\r\n";
+        let mut data = b"\r\n".to_vec();
+        data.extend_from_slice(part);
+        data.extend_from_slice(b"?\r\n");
+        data.extend_from_slice(crate::tooldb::d11_checksum(part).as_bytes());
+        data.extend_from_slice(b"\r\n");
+        let pl = payload(&data);
+        let mut events: Vec<Event> = Vec::new();
+        let token = CancelToken::new();
+        let result = DncProgramSender::new(&mut cnc, &p, &clock, &token, &mut events, false).send(&pl);
+        assert_eq!(result.state, SendState::Completed, "{:?}", result.error);
+        let sent: Vec<u8> =
+            cnc.from_pc.iter().filter_map(|m| m.strip_prefix("R PP")).flat_map(|m| m.as_bytes().to_vec()).collect();
+        let expected = d11::renumber(&data, "10", "99").unwrap().data;
+        assert_eq!(sent, expected);
+        assert!(String::from_utf8_lossy(&sent).contains("%99   ( -D11"));
+        assert_eq!(pl.data, data, "original stays unchanged");
+        assert!(events.iter().any(|e| matches!(e, Event::Note(n) if n.contains("%10 → %99"))));
+    }
+
+    #[test]
+    fn adapt_program_name_cases() {
+        let file = b"%10\r\nN10\r\n?\r\n".to_vec();
+        let mut ok = file.clone();
+        ok.extend_from_slice(crate::tooldb::d11_checksum(b"%10\r\nN10\r\n").as_bytes());
+        ok.extend_from_slice(b"\r\n");
+        assert_eq!(adapt_program_name("  %10", &ok).unwrap(), (ok.clone(), None));
+        assert_eq!(adapt_program_name("  %5", b"N10 G0\r\n").unwrap().0, b"N10 G0\r\n");
+        assert!(adapt_program_name("  %TT", &ok).unwrap_err().contains("%TT"));
+        assert!(adapt_program_name("  %99", &file).is_err());
+        assert!(adapt_program_name("  %99", &ok).unwrap().1.unwrap().contains("%10 → %99"));
     }
 }

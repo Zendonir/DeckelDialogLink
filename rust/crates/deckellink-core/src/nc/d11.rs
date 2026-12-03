@@ -1,0 +1,158 @@
+//! File structure of the DIALOG 11 as output by the control (observed at a real FP2A on
+//! 2026-12-03): every part starts with a head line `%<name>…` (e.g. `%10   ( -D11-000028- - - )`,
+//! `%10*T …`, `%10*P …`, `%10*% …`) and ends with a line `?` followed by a line with the
+//! checksum ([`crate::tooldb::d11_checksum`] over the part from `%` up to the `?` line).
+//!
+//! [`renumber`] changes the program name of every head line, e.g. `%10` → `%99`, and
+//! recomputes the checksums. It works on a copy: the original file is never changed. It
+//! refuses data whose checksums do not match, so it never "repairs" a damaged file.
+
+use crate::tooldb::d11_checksum;
+
+/// Program name of a head line: the text after `%` up to `*`, space, `(` or the line end.
+pub fn head_name(line: &[u8]) -> Option<&[u8]> {
+    let rest = line.strip_prefix(b"%")?;
+    let end = rest.iter().position(|b| matches!(b, b'*' | b' ' | b'(' | b'\r' | b'\n')).unwrap_or(rest.len());
+    rest.get(..end).filter(|name| !name.is_empty())
+}
+
+/// Program name requested by the CNC in `TDPP`/`RDPP`: the identification without spaces
+/// and without the leading `%` (`  %99` → `99`).
+pub fn requested_name(ident: &str) -> Option<String> {
+    let name = ident.trim().strip_prefix('%')?.trim();
+    (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric())).then(|| name.to_string())
+}
+
+/// Lines with their line end.
+fn lines(data: &[u8]) -> Vec<&[u8]> {
+    data.split_inclusive(|b| *b == b'\n').collect()
+}
+
+fn trimmed(line: &[u8]) -> &[u8] {
+    let end = line.iter().rposition(|b| !matches!(b, b'\r' | b'\n' | b' ')).map_or(0, |i| i + 1);
+    line.get(..end).unwrap_or_default()
+}
+
+/// Names of all head lines in order.
+pub fn program_names(data: &[u8]) -> Vec<String> {
+    lines(data).iter().filter_map(|l| head_name(l)).map(|n| String::from_utf8_lossy(n).into_owned()).collect()
+}
+
+/// Result of [`renumber`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Renumbered {
+    pub data: Vec<u8>,
+    pub from: String,
+    pub to: String,
+    /// Number of head lines changed (= checksums recomputed).
+    pub parts: usize,
+}
+
+/// Change the program name `from` in all head lines to `to` and recompute the checksum of each
+/// part. Errors (German) when the data has no head line with `from`, a part has no `?` /
+/// checksum line, or a checksum of the original does not match.
+pub fn renumber(data: &[u8], from: &str, to: &str) -> Result<Renumbered, String> {
+    if from == to {
+        return Ok(Renumbered { data: data.to_vec(), from: from.into(), to: to.into(), parts: 0 });
+    }
+    let all = lines(data);
+    let mut out: Vec<u8> = Vec::with_capacity(data.len() + 8);
+    let mut part: Option<(Vec<u8>, Vec<u8>)> = None; // (original part, new part)
+    let mut parts = 0usize;
+    let mut expect_checksum = false;
+    for line in all {
+        if expect_checksum {
+            expect_checksum = false;
+            let Some((old_part, new_part)) = part.take() else { continue };
+            let given = String::from_utf8_lossy(trimmed(line)).to_uppercase();
+            let computed = d11_checksum(&old_part);
+            if given != computed {
+                return Err(format!(
+                    "Prüfsumme der Originaldatei stimmt nicht (Datei {given}, berechnet {computed}) – Datei wird nicht geändert."
+                ));
+            }
+            out.extend_from_slice(d11_checksum(&new_part).as_bytes());
+            out.extend_from_slice(line.get(trimmed(line).len()..).unwrap_or_default());
+            continue;
+        }
+        if let Some(name) = head_name(line) {
+            if part.is_some() {
+                return Err("Teil ohne Abschluss „?“ und Prüfsumme – Datei wird nicht geändert.".into());
+            }
+            if name == from.as_bytes() {
+                let mut new_line = b"%".to_vec();
+                new_line.extend_from_slice(to.as_bytes());
+                new_line.extend_from_slice(line.get(1 + name.len()..).unwrap_or_default());
+                part = Some((line.to_vec(), new_line.clone()));
+                out.extend_from_slice(&new_line);
+                parts += 1;
+                continue;
+            }
+        }
+        if trimmed(line) == b"?" {
+            if part.is_some() {
+                expect_checksum = true;
+            }
+            out.extend_from_slice(line);
+            continue;
+        }
+        if let Some((old_part, new_part)) = part.as_mut() {
+            old_part.extend_from_slice(line);
+            new_part.extend_from_slice(line);
+        }
+        out.extend_from_slice(line);
+    }
+    if part.is_some() || expect_checksum {
+        return Err("Teil ohne Abschluss „?“ und Prüfsumme – Datei wird nicht geändert.".into());
+    }
+    if parts == 0 {
+        return Err(format!("Kein Programmkopf %{from} in der Datei."));
+    }
+    Ok(Renumbered { data: out, from: from.into(), to: to.into(), parts })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Program 10 in the structure output by the FP2A on 2026-12-03 (block lines shortened).
+    const P10: &[u8] = b"\r\n\r\n%10   ( -D11-000028- - - )\r\n?\r\n0388\r\n\r\n%10*T   ( - -000000- - - )\r\n?\r\n0356\r\n\r\n\
+%10*P   ( - -000000- - - )\r\n?\r\n0352\r\n\r\n%10*%   ( -D11-000028- - - )\r\nN10 G54\r\nN20 G0 X10\r\n?\r\n0716\r\n\x04";
+
+    #[test]
+    fn names() {
+        assert_eq!(head_name(b"%10*T   ( - )\r\n"), Some(&b"10"[..]));
+        assert_eq!(head_name(b"%TT\r\n"), Some(&b"TT"[..]));
+        assert_eq!(head_name(b"N10\r\n"), None);
+        assert_eq!(requested_name("  %99"), Some("99".into()));
+        assert_eq!(requested_name("  %MPG?"), None);
+        assert_eq!(program_names(P10), vec!["10", "10", "10", "10"]);
+    }
+
+    #[test]
+    fn renumber_keeps_structure_and_recomputes_checksums() {
+        let r = renumber(P10, "10", "99").unwrap();
+        assert_eq!(r.parts, 4);
+        assert_eq!(program_names(&r.data), vec!["99", "99", "99", "99"]);
+        // every part checks against its new checksum, the rest is unchanged
+        let text = String::from_utf8_lossy(&r.data).into_owned();
+        assert!(text.starts_with("\r\n\r\n%99   ( -D11-000028- - - )\r\n?\r\n"));
+        assert!(r.data.ends_with(b"\r\n\x04"));
+        let sum = |s: &str| d11_checksum(s.as_bytes());
+        assert_eq!(sum("%99   ( -D11-000028- - - )\r\n"), text.lines().nth(4).unwrap());
+        assert_eq!(sum("%99*%   ( -D11-000028- - - )\r\nN10 G54\r\nN20 G0 X10\r\n"), text.lines().nth(18).unwrap());
+        // back again gives the original bytes
+        assert_eq!(renumber(&r.data, "99", "10").unwrap().data, P10);
+    }
+
+    #[test]
+    fn refuses_damaged_or_foreign_data() {
+        let mut bad = P10.to_vec();
+        let at = bad.windows(4).position(|w| w == b"0388").unwrap();
+        bad[at] = b'1';
+        assert!(renumber(&bad, "10", "99").unwrap_err().contains("Prüfsumme"));
+        assert!(renumber(P10, "11", "99").unwrap_err().contains("Kein Programmkopf"));
+        assert!(renumber(b"%10\r\nN10\r\n", "10", "99").is_err());
+        assert_eq!(renumber(P10, "10", "10").unwrap().data, P10);
+    }
+}

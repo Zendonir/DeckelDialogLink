@@ -153,6 +153,9 @@ pub struct AppConfig {
     pub simulation_mode: bool,
     pub simulation_scenario: String,
     pub active_profile_id: String,
+    /// Profile for reading and writing machine parameters ("" = the active profile), e.g.
+    /// device 5 (RS232) while programs use device 6 (DNC).
+    pub parameter_profile_id: String,
     pub show_safety_notice: bool,
     pub log_level: String,
     pub raw_traffic_logging: bool,
@@ -178,6 +181,7 @@ impl Default for AppConfig {
             simulation_mode: true,
             simulation_scenario: "send_ok".into(),
             active_profile_id: "dialog11_7n1_rtscts".into(),
+            parameter_profile_id: String::new(),
             show_safety_notice: true,
             log_level: "INFO".into(),
             raw_traffic_logging: false,
@@ -210,6 +214,7 @@ impl AppConfig {
                 | "network_host"
                 | "simulation_scenario"
                 | "active_profile_id"
+                | "parameter_profile_id"
                 | "log_level"
                 | "last_open_dir"
                 | "simulation_replay_file"
@@ -225,6 +230,7 @@ impl AppConfig {
                         "network_host" => config.network_host = text,
                         "simulation_scenario" => config.simulation_scenario = text,
                         "active_profile_id" => config.active_profile_id = text,
+                        "parameter_profile_id" => config.parameter_profile_id = text,
                         "log_level" => config.log_level = text,
                         "last_open_dir" => config.last_open_dir = text,
                         "simulation_replay_file" => config.simulation_replay_file = text,
@@ -291,6 +297,7 @@ impl AppConfig {
             "simulation_mode": self.simulation_mode,
             "simulation_scenario": self.simulation_scenario,
             "active_profile_id": self.active_profile_id,
+            "parameter_profile_id": self.parameter_profile_id,
             "show_safety_notice": self.show_safety_notice,
             "log_level": self.log_level,
             "raw_traffic_logging": self.raw_traffic_logging,

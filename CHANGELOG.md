@@ -2,6 +2,20 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.10.0-alpha.9] – 2026-12-03
+
+### Neu (Rust)
+- **Programmnummer live anpassen:** Fordert die CNC beim Einlesen eine andere Nummer an, als im Dateikopf steht (z. B. `TDPP  %99`, Datei `%10`), ändert DeckelLink beim Senden alle Kopfzeilen (`%10`, `%10*T`, `%10*P`, `%10*%` → `%99…`) und berechnet die Prüfsummen neu. Das geschieht an einer Kopie; die Originaldatei bleibt unverändert. Stimmt schon eine Prüfsumme der Originaldatei nicht, oder passt die Anforderung nicht zu einer Programmnummer (z. B. `%TT`), lehnt DeckelLink mit `TDPPF ` ab. Das Protokoll zeigt „Programmnummer %10 → %99 angepasst“.
+- **Eigenes Profil für Maschinenparameter** (Einstellungen → „Profil Maschinenparameter“): Programme laufen z. B. über Gerät 6 (DNC), Parameter über Gerät 5 (RS232 ohne Protokoll). Standard: wie Normalbetrieb.
+
+### Geändert (Rust)
+- Funktionen aus Sicht des PCs benannt: **Senden PC → CNC** (bisher „Einlesen / Nachladen“) und **Empfangen CNC → PC** (bisher „Auslesen“). Auf der Seite „Empfangen“ führt F7 zur Seite „Senden“.
+
+### Beobachtet an der FP2A (0.10.0-alpha.8, Gerät 6)
+- „!!“ (alle Programme) funktioniert.
+- Einlesen `%99` einer Datei mit Kopf `%10`: Ablauf bis zum ersten Datenblock korrekt, dann bricht die CNC mit `T BD000` und Meldung 8215 „Syntaxfehler im eingelesenen Dateinamen“ ab. Ursache vermutlich die abweichende Nummer im Dateikopf → jetzt live angepasst (noch an der FP2A zu prüfen).
+- Maschinenparameter über Gerät 6 enthalten weiterhin Störungen (fehlender letzter Teilblock). Empfehlung: Parameter über Gerät 5 mit dem neuen Parameterprofil.
+
 ## [Rust 0.10.0-alpha.8] – 2026-12-03
 
 ### Korrigiert (Rust): Erkenntnisse aus den Tests an der FP2A vom 03.12.2026
