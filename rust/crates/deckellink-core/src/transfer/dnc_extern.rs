@@ -79,6 +79,8 @@ pub enum ExternJob {
     Release,
     /// Read the directory and fetch every program plus `%TT` into a backup (read only).
     BackupAll,
+    /// Send several programs one after another, each read back and compared.
+    SendMany(Vec<(String, Vec<u8>)>),
 }
 
 impl ExternJob {
@@ -87,6 +89,11 @@ impl ExternJob {
             ExternJob::Directory => "Inhaltsverzeichnis holen".into(),
             ExternJob::Release => "Steuerung freigeben (T BD)".into(),
             ExternJob::BackupAll => "Alle Programme und die Werkzeugtabelle sichern".into(),
+            ExternJob::SendMany(items) => format!(
+                "{} Programme senden ({})",
+                items.len(),
+                items.iter().map(|(n, _)| format!("%{n}")).collect::<Vec<_>>().join(", ")
+            ),
             ExternJob::Structure(n) => format!("Programmstruktur %{n} holen"),
             ExternJob::Fetch(n) => format!("%{n} holen"),
             ExternJob::Send { name, .. } => format!("%{name} senden"),
@@ -119,14 +126,16 @@ pub struct ExternReport {
     pub data: Option<DncOutput>,
     /// Backup stored before a delete or replace.
     pub backup_file: Option<String>,
+    /// Every file fetched by [`ExternJob::BackupAll`] (name, data), for comparisons.
+    pub files: Vec<(String, Vec<u8>)>,
 }
 
 impl ExternReport {
     fn ok(text: impl Into<String>) -> Self {
-        Self { ok: true, text: text.into(), data: None, backup_file: None }
+        Self { ok: true, text: text.into(), data: None, backup_file: None, files: Vec::new() }
     }
     fn fail(text: impl Into<String>) -> Self {
-        Self { ok: false, text: text.into(), data: None, backup_file: None }
+        Self { ok: false, text: text.into(), data: None, backup_file: None, files: Vec::new() }
     }
     fn with_backup(mut self, file: &str) -> Self {
         self.backup_file = Some(file.to_string());
@@ -591,7 +600,7 @@ fn backup_all(
     if !names.iter().any(|n| n == TOOL_TABLE) {
         names.push(TOOL_TABLE.into());
     }
-    let (mut saved, mut failed, mut last_file) = (Vec::new(), Vec::new(), None);
+    let (mut saved, mut failed, mut last_file, mut files) = (Vec::new(), Vec::new(), None, Vec::new());
     for name in &names {
         log(format!("Sicherung: %{name} holen"));
         let out = fetch(link, c, name, log)?;
@@ -603,6 +612,7 @@ fn backup_all(
             }
             continue;
         }
+        files.push((name.clone(), out.data.clone()));
         match store(name, &out.data) {
             Ok(file) => {
                 log(format!("Gespeichert: {file}"));
@@ -620,6 +630,7 @@ fn backup_all(
         if failed.is_empty() && !saved.is_empty() { ExternReport::ok(text) } else { ExternReport::fail(text) };
     report.data = Some(dir);
     report.backup_file = last_file;
+    report.files = files;
     Ok(report)
 }
 
@@ -644,6 +655,17 @@ pub fn run_extern(
         ExternJob::Directory | ExternJob::ReplaceTools { .. } | ExternJob::Release | ExternJob::BackupAll => {}
         ExternJob::Structure(n) | ExternJob::Fetch(n) => check_name(n, false).map_err(refuse)?,
         ExternJob::Send { name, .. } | ExternJob::Delete(name) => check_name(name, true).map_err(refuse)?,
+        ExternJob::SendMany(items) => {
+            if items.is_empty() {
+                return Err(refuse("Keine Dateien gewählt.".into()));
+            }
+            for (i, (name, _)) in items.iter().enumerate() {
+                check_name(name, true).map_err(refuse)?;
+                if items.iter().skip(i + 1).any(|(other, _)| other == name) {
+                    return Err(refuse(format!("%{name} ist mehrfach gewählt.")));
+                }
+            }
+        }
         ExternJob::Copy { from, to } | ExternJob::Rename { from, to } => {
             check_name(from, true).map_err(refuse)?;
             check_name(to, true).map_err(refuse)?;
@@ -681,6 +703,25 @@ fn run_job(
             Ok(ExternReport::ok(release(link, c, log)?))
         }
         ExternJob::BackupAll => backup_all(link, c, log, store),
+        ExternJob::SendMany(items) => {
+            let (mut done, mut failed) = (Vec::new(), Vec::new());
+            for (name, data) in items {
+                log(format!("Senden: %{name}"));
+                match send_checked(link, c, name, data, log)? {
+                    None => done.push(format!("%{name}")),
+                    Some(problem) => failed.push(problem),
+                }
+            }
+            let mut text = format!("{} von {} Programmen gesendet und geprüft", done.len(), items.len());
+            if !done.is_empty() {
+                text.push_str(&format!(" ({})", done.join(", ")));
+            }
+            text.push('.');
+            if !failed.is_empty() {
+                text.push_str(&format!(" FEHLER: {}", failed.join(" ")));
+            }
+            Ok(if failed.is_empty() { ExternReport::ok(text) } else { ExternReport::fail(text) })
+        }
         ExternJob::Directory | ExternJob::Structure(_) | ExternJob::Fetch(_) => {
             let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
             let out = match job {
@@ -704,7 +745,7 @@ fn run_job(
             } else {
                 format!("{}: Steuerung meldet {}.", job.label(), end_text(&out.end))
             };
-            Ok(ExternReport { ok, text, data: Some(out), backup_file: None })
+            Ok(ExternReport { ok, text, data: Some(out), backup_file: None, files: Vec::new() })
         }
         ExternJob::Send { name, data } => {
             let sent = send(link, c, name, data, log)?;
@@ -969,6 +1010,8 @@ mod tests {
         let r = run(&mut c, ExternJob::BackupAll, &mut backups);
         assert!(r.ok, "{r:?}");
         assert_eq!(backups, vec!["10", "20", "TT"]);
+        assert_eq!(r.files.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), vec!["10", "20", "TT"]);
+        assert_eq!(r.files[0].1, program("10"));
         assert!(!ExternJob::BackupAll.writes());
         assert!(!c.from_pc.iter().any(|m| m.starts_with("PRPP") || m.starts_with("R CL")));
         // a program that cannot be fetched is reported, the rest is saved
@@ -977,6 +1020,36 @@ mod tests {
         let mut backups = Vec::new();
         let r = run(&mut c, ExternJob::BackupAll, &mut backups);
         assert!(!r.ok && r.text.contains("FEHLGESCHLAGEN: %10"), "{r:?}");
+    }
+
+    #[test]
+    fn send_many_checks_each_program() {
+        let mut c = machine(&[("10", program("10"))]);
+        let items = vec![
+            ("30".to_string(), program("30")),
+            ("10".to_string(), program("10")),
+            ("40".to_string(), program("40")),
+        ];
+        let r = run(&mut c, ExternJob::SendMany(items), &mut Vec::new());
+        // %10 exists (the control does not overwrite), the others are sent and read back
+        assert!(!r.ok && r.text.starts_with("2 von 3") && r.text.contains("%10"), "{r:?}");
+        assert_eq!(memory(&c), vec!["10", "30", "40"]);
+        assert_eq!(c.memory.as_ref().unwrap()["10"], program("10"), "existing program unchanged");
+        let twice = vec![("50".to_string(), program("50")), ("50".to_string(), program("50"))];
+        let clock = FakeClock::default();
+        let err = run_extern(
+            &mut c,
+            &protocol(),
+            &ExternJob::SendMany(twice),
+            &clock,
+            &CancelToken::new(),
+            &mut NoEvents,
+            &mut |_| {},
+            &mut |_, _| Ok(String::new()),
+            &mut ExternOptions::default(),
+        );
+        assert!(err.is_err());
+        assert!(ExternJob::SendMany(Vec::new()).writes());
     }
 
     #[test]

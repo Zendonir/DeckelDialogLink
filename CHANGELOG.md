@@ -2,6 +2,13 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.10.0-alpha.12] – 2026-12-03
+
+### Neu (Rust), Seite „CNC-Dateien“
+- **Mit PC vergleichen:** holt alle Programme und die Werkzeugtabelle (nur Lesen, als Sicherung unter `backups/CNC_Sicherung_<Zeit>/`) und vergleicht sie mit dem PC-Ordner rechts. Beide Listen zeigen danach farbig *gleich*, *abweichend*, *nur Steuerung* oder *nur PC*. Verglichen wird der Programmtext ohne die Leerzeilen und das Endezeichen, die die Steuerung um die Datei setzt.
+- **Verlauf / Unterschiede** (Knopf „Verlauf“ oder Rechtsklick auf ein Programm, links oder rechts): listet alle gespeicherten Fassungen eines Programms aus dem PC-Ordner, den empfangenen Dateien, den Sicherungen vor Änderungen und den Komplettsicherungen, neueste zuerst. Gleiche Fassungen hintereinander erscheinen nur einmal. Zwei Fassungen wählen → Zeilenunterschiede (rot entfernt, grün neu). Es wird nur gelesen.
+- **Mehrere Dateien senden:** Dateien rechts ankreuzen → „Angekreuzte senden“. Eine Bestätigung mit Liste und Programmnummer je Datei (aus dem Dateikopf, änderbar). Danach wird jede Datei geprüft, an die Nummer angepasst, gesendet und zur Kontrolle zurückgelesen. Vorhandene Nummern überschreibt die Steuerung nicht; das wird je Datei gemeldet. Die Originaldateien bleiben unverändert.
+
 ## [Rust 0.10.0-alpha.11] – 2026-12-03
 
 ### Beobachtet an der FP2A (0.10.0-alpha.10)

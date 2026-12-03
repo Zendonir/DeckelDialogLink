@@ -7,7 +7,7 @@ use deckellink_core::appdata::d11_label;
 use deckellink_core::transfer::dnc_extern::{IdentChoice, IdentStyle, DEFAULT_PAUSE_S};
 
 use crate::app::{Action, DeckelApp};
-use crate::extern_app::{ExternAction, ExternDialog};
+use crate::extern_app::{version_label, CompareState, ExternAction, ExternDialog};
 use crate::theme::{message, screen_box, screen_key, Tone, CYAN, DIM, GREEN, ORANGE, RED, TEXT, YELLOW};
 
 fn act(app: &mut DeckelApp, action: ExternAction) {
@@ -61,6 +61,7 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
             pc_panel(app, right, idle);
         }
     });
+    history_box(app, ui);
     if let Some((title, text)) = app.ext.preview.clone() {
         screen_box(ui, &format!("Ansicht: {title}"), |ui| {
             ScrollArea::vertical().id_salt("ext-preview").max_height(320.0).show(ui, |ui| {
@@ -78,6 +79,65 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
             ui.label(RichText::new("Inhaltsverzeichnis wie empfangen:").color(DIM));
             ui.label(RichText::new(app.ext.raw_directory.clone()).monospace().color(CYAN));
         }
+    });
+}
+
+fn compare_color(state: Option<CompareState>) -> egui::Color32 {
+    match state {
+        Some(CompareState::Same) => GREEN,
+        Some(CompareState::Different) => ORANGE,
+        Some(CompareState::OnlyCnc) => CYAN,
+        Some(CompareState::OnlyPc) => YELLOW,
+        None => TEXT,
+    }
+}
+
+/// Stored versions of a program and the differences between two of them.
+fn history_box(app: &mut DeckelApp, ui: &mut Ui) {
+    let Some(h) = app.ext.history.clone() else { return };
+    screen_box(ui, &format!("Verlauf %{} – {} Fassungen", h.name, h.versions.len()), |ui| {
+        let (mut old, mut new) = (h.old, h.new);
+        let pick = |ui: &mut Ui, id: &str, value: &mut usize| {
+            let current = h.versions.get(*value).map(version_label).unwrap_or_default();
+            egui::ComboBox::from_id_salt(id.to_string()).width(420.0).selected_text(current).show_ui(ui, |ui| {
+                for (i, v) in h.versions.iter().enumerate() {
+                    ui.selectable_value(value, i, version_label(v));
+                }
+            });
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Älter:").color(DIM));
+            pick(ui, "hist-old", &mut old);
+            ui.label(RichText::new("Neuer:").color(DIM));
+            pick(ui, "hist-new", &mut new);
+            if ui.button("Schließen").clicked() {
+                act(app, ExternAction::CloseHistory);
+            }
+        });
+        if (old, new) != (h.old, h.new) {
+            act(app, ExternAction::HistoryPick { old, new });
+        }
+        if h.versions.len() < 2 {
+            ui.label(RichText::new("Nur eine Fassung gespeichert – noch nichts zu vergleichen.").color(DIM));
+        } else if h.diff.is_empty() {
+            ui.label(RichText::new("Kein Unterschied im Programmtext.").color(GREEN));
+        }
+        ScrollArea::vertical().id_salt("hist-diff").max_height(320.0).show(ui, |ui| {
+            for line in &h.diff {
+                let color = if line.starts_with("+++") || line.starts_with("---") {
+                    DIM
+                } else if line.starts_with('+') {
+                    GREEN
+                } else if line.starts_with('-') {
+                    RED
+                } else if line.starts_with("@@") {
+                    CYAN
+                } else {
+                    TEXT
+                };
+                ui.label(RichText::new(line).monospace().color(color));
+            }
+        });
     });
 }
 
@@ -132,6 +192,16 @@ fn cnc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
                 act(app, ExternAction::Refresh);
             }
             if ui
+                .add_enabled(idle, screen_key("Mit PC vergleichen"))
+                .on_hover_text(
+                    "Holt alle Programme (Nur Lesen, als Sicherung gespeichert) und vergleicht sie mit dem PC-Ordner \
+                     rechts: gleich / abweichend / nur Steuerung / nur PC.",
+                )
+                .clicked()
+            {
+                act(app, ExternAction::Compare);
+            }
+            if ui
                 .add_enabled(idle, screen_key("Alles sichern"))
                 .on_hover_text(
                     "Holt jedes Programm aus dem Inhaltsverzeichnis und die Werkzeugtabelle einzeln in einen \
@@ -160,7 +230,10 @@ fn cnc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
             for name in app.ext.cnc.clone() {
                 let selected = app.ext.selected_cnc.as_deref() == Some(name.as_str());
                 let icon = if name == "TT" { "🔧" } else { "📄" };
-                let text = RichText::new(format!("{icon}  %{name}   {}", label_of(&name))).monospace();
+                let badge = app.ext.compare.get(&name).map(|s| format!("   [{}]", s.label())).unwrap_or_default();
+                let text = RichText::new(format!("{icon}  %{name}   {}{badge}", label_of(&name)))
+                    .monospace()
+                    .color(compare_color(app.ext.compare.get(&name).copied()));
                 let row = ui.selectable_label(selected, text);
                 if row.clicked() {
                     act(app, ExternAction::SelectCnc(name.clone()));
@@ -175,6 +248,10 @@ fn cnc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
                     }
                     if ui.add_enabled(idle, egui::Button::new("Programmstruktur anzeigen")).clicked() {
                         act(app, ExternAction::Structure(name.clone()));
+                        ui.close();
+                    }
+                    if ui.button("Verlauf / Unterschiede").clicked() {
+                        act(app, ExternAction::History(name.clone()));
                         ui.close();
                     }
                     let program = name.bytes().all(|b| b.is_ascii_digit());
@@ -208,6 +285,11 @@ fn cnc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
             if ui.add_enabled(idle && selected.is_some(), screen_key("Struktur")).clicked() {
                 if let Some(n) = selected.clone() {
                     act(app, ExternAction::Structure(n));
+                }
+            }
+            if ui.add_enabled(selected.is_some(), screen_key("Verlauf")).clicked() {
+                if let Some(n) = selected.clone() {
+                    act(app, ExternAction::History(n));
                 }
             }
             if ui.add_enabled(idle && program, screen_key("Kopieren")).clicked() {
@@ -250,9 +332,21 @@ fn pc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
             for file in app.ext.pc_files.clone() {
                 let selected = app.ext.selected_pc.as_ref() == Some(&file.path);
                 let program = file.program.as_ref().map(|p| format!("  %{p}")).unwrap_or_default();
-                let text = RichText::new(format!("🗎  {}{program}   {} B   {}", file.name, file.size, file.modified))
-                    .monospace();
-                let row = ui.selectable_label(selected, text);
+                let state = file.program.as_ref().and_then(|p| app.ext.compare.get(p).copied());
+                let badge = state.map(|s| format!("   [{}]", s.label())).unwrap_or_default();
+                let text =
+                    RichText::new(format!("🗎  {}{program}   {} B   {}{badge}", file.name, file.size, file.modified))
+                        .monospace()
+                        .color(compare_color(state));
+                let row = ui
+                    .horizontal(|ui| {
+                        let mut marked = app.ext.marked.contains(&file.path);
+                        if ui.checkbox(&mut marked, "").on_hover_text("Zum gemeinsamen Senden ankreuzen").changed() {
+                            act(app, ExternAction::ToggleMark(file.path.clone()));
+                        }
+                        ui.selectable_label(selected, text)
+                    })
+                    .inner;
                 if row.clicked() {
                     act(app, ExternAction::SelectPc(file.path.clone()));
                 }
@@ -268,6 +362,12 @@ fn pc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
                         act(app, ExternAction::OpenOnSendPage(file.path.clone()));
                         ui.close();
                     }
+                    if let Some(p) = file.program.clone() {
+                        if ui.button("Verlauf / Unterschiede").clicked() {
+                            act(app, ExternAction::History(p));
+                            ui.close();
+                        }
+                    }
                 });
             }
         });
@@ -278,6 +378,10 @@ fn pc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
                 if let Some(p) = selected.clone() {
                     act(app, ExternAction::AskSend(p));
                 }
+            }
+            let marked = app.ext.marked.len();
+            if ui.add_enabled(idle && marked > 0, screen_key(&format!("← Angekreuzte senden ({marked})"))).clicked() {
+                act(app, ExternAction::AskSendMany);
             }
             if ui.add_enabled(idle && selected.is_some(), screen_key("Öffnen (Prüfen / Simulieren)")).clicked() {
                 if let Some(p) = selected.clone() {
@@ -297,6 +401,7 @@ pub fn dialog(app: &mut DeckelApp, ui: &mut Ui) {
         ExternDialog::Rename { .. } => (Tone::Error, "In der Steuerung umbenennen"),
         ExternDialog::Delete { .. } => (Tone::Error, "In der Steuerung LÖSCHEN"),
         ExternDialog::WriteTools { .. } => (Tone::Error, "Werkzeugtabelle in die Steuerung schreiben"),
+        ExternDialog::SendMany { .. } => (Tone::Warn, "Mehrere Dateien an die Steuerung senden"),
     };
     message(ui, tone, title, |ui| {
         match &mut dialog {
@@ -319,6 +424,31 @@ pub fn dialog(app: &mut DeckelApp, ui: &mut Ui) {
                     RichText::new(
                         "Die Datei wird geprüft und aufbereitet; Programmkopf und Prüfsummen werden an die Nummer \
                          angepasst. Die Originaldatei bleibt unverändert.",
+                    )
+                    .color(DIM),
+                );
+            }
+            ExternDialog::SendMany { items } => {
+                egui::Grid::new("send-many").num_columns(3).spacing([12.0, 4.0]).show(ui, |ui| {
+                    for (path, to) in items.iter_mut() {
+                        let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        ui.label(RichText::new(file).monospace());
+                        ui.horizontal(|ui| {
+                            ui.label("als %");
+                            ui.add(egui::TextEdit::singleline(to).desired_width(70.0));
+                        });
+                        if existing.iter().any(|n| n == to.as_str()) {
+                            ui.label(RichText::new("gibt es schon – wird nicht überschrieben").color(ORANGE));
+                        } else {
+                            ui.label("");
+                        }
+                        ui.end_row();
+                    }
+                });
+                ui.label(
+                    RichText::new(
+                        "Die Dateien werden nacheinander geprüft, an die Nummer angepasst, gesendet und zur Kontrolle \
+                         zurückgelesen. Die Originaldateien bleiben unverändert.",
                     )
                     .color(DIM),
                 );
@@ -379,6 +509,7 @@ pub fn dialog(app: &mut DeckelApp, ui: &mut Ui) {
                 ExternDialog::Rename { .. } => ("Umbenennen", RED),
                 ExternDialog::WriteTools { .. } => ("Werkzeugtabelle schreiben", RED),
                 ExternDialog::Send { .. } => ("Jetzt senden", ORANGE),
+                ExternDialog::SendMany { .. } => ("Alle senden", ORANGE),
                 ExternDialog::Copy { .. } => ("Kopieren", GREEN),
             };
             if ui.button(RichText::new(text).color(color)).clicked() {

@@ -741,3 +741,61 @@ fn tool_table_sync_with_the_control() {
     h.act(Action::Extern(ExternAction::Confirm));
     assert!(h.app.ext.dialog.is_some() && !h.app.busy(), "TT not typed");
 }
+
+#[test]
+fn compare_history_and_send_many() {
+    use deckellink_gui::extern_app::{compare_with_pc, CompareState, ExternAction, ExternDialog};
+    let mut h = Harness::new("extern-more");
+    let dir = h.root.join("pc");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name: &str, text: &str| {
+        let p = dir.join(name);
+        std::fs::write(&p, text).unwrap();
+        p
+    };
+    let a = file("teil10.nc", "%10   ( -D11- )\r\nN10 G0 X1\r\n");
+    let b = file("teil30.nc", "%30   ( -D11- )\r\nN10 G0 X3\r\n");
+    h.act(Action::Extern(ExternAction::SetPcDir(dir.clone())));
+    // comparison: %10 same (frame of the control ignored), %20 only in the control, %30 only on the PC
+    let cnc = vec![
+        ("10".to_string(), b"\r\n\r\n%10   ( -D11- )\r\nN10 G0 X1\r\n\x04".to_vec()),
+        ("20".to_string(), b"%20\r\n".to_vec()),
+    ];
+    let states = compare_with_pc(&cnc, &h.app.ext.pc_files);
+    assert_eq!(states.get("10"), Some(&CompareState::Same));
+    assert_eq!(states.get("20"), Some(&CompareState::OnlyCnc));
+    assert_eq!(states.get("30"), Some(&CompareState::OnlyPc));
+    let changed = vec![("10".to_string(), b"%10   ( -D11- )\r\nN10 G0 X9\r\n".to_vec())];
+    assert_eq!(compare_with_pc(&changed, &h.app.ext.pc_files).get("10"), Some(&CompareState::Different));
+    // history: a second, changed copy of %10
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    file("teil10_neu.nc", "%10   ( -D11- )\r\nN10 G0 X2\r\n");
+    h.act(Action::Extern(ExternAction::History("10".into())));
+    let hist = h.app.ext.history.clone().expect("history shown");
+    assert_eq!(hist.versions.len(), 2);
+    assert!(hist.diff.contains(&"+N10 G0 X2".to_string()), "{:?}", hist.diff);
+    h.frame();
+    h.act(Action::Extern(ExternAction::HistoryPick { old: 0, new: 0 }));
+    assert!(h.app.ext.history.as_ref().unwrap().diff.is_empty());
+    h.act(Action::Extern(ExternAction::CloseHistory));
+    assert!(h.app.ext.history.is_none());
+    // several files: numbers from the heads, nothing sent before the confirmation
+    h.act(Action::Extern(ExternAction::AskSendMany));
+    assert!(h.app.ext.dialog.is_none(), "nothing marked");
+    h.act(Action::Extern(ExternAction::ToggleMark(a.clone())));
+    h.act(Action::Extern(ExternAction::ToggleMark(b.clone())));
+    h.act(Action::Extern(ExternAction::AskSendMany));
+    match &h.app.ext.dialog {
+        Some(ExternDialog::SendMany { items }) => {
+            assert_eq!(items.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(), vec!["10", "30"]);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(!h.app.busy());
+    h.frame();
+    // the same number twice is refused
+    h.app.ext.dialog = Some(ExternDialog::SendMany { items: vec![(a.clone(), "10".into()), (b, "10".into())] });
+    h.act(Action::Extern(ExternAction::Confirm));
+    assert!(h.app.ext.status.as_ref().is_some_and(|s| s.1.contains("mehrfach")), "{:?}", h.app.ext.status);
+    assert!(!h.app.busy());
+}

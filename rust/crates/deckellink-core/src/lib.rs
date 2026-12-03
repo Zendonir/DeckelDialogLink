@@ -19,6 +19,7 @@ pub mod debugcapture;
 pub mod diagnostics;
 pub mod error;
 pub mod export;
+pub mod history;
 pub mod library;
 pub mod model;
 pub mod nc;

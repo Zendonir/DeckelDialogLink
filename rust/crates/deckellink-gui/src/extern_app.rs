@@ -8,14 +8,16 @@
 //! renaming need the typed program number, and the jobs store a backup before anything is
 //! deleted (see [`deckellink_core::transfer::dnc_extern`]).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use deckellink_core::appdata::{d11_label, AppPaths};
 use deckellink_core::clock::{Clock, SystemClock};
 use deckellink_core::error::UserFacingError;
+use deckellink_core::history::{diff_lines, find_versions, version_dirs, Version};
 use deckellink_core::transfer::dnc::{DncEnd, DncOutput};
 use deckellink_core::transfer::dnc_extern::{
-    check_name, directory_names, run_extern, ExternJob, ExternOptions, ExternReport, TOOL_TABLE,
+    check_name, directory_names, run_extern, same_content, ExternJob, ExternOptions, ExternReport, TOOL_TABLE,
 };
 use deckellink_core::transfer::lsv2::LinkError;
 use deckellink_core::transport::describe;
@@ -61,6 +63,65 @@ pub enum ExternDialog {
         data: Vec<u8>,
         typed: String,
     },
+    /// Send several PC files (file, program number), each read back.
+    SendMany {
+        items: Vec<(PathBuf, String)>,
+    },
+}
+
+/// How a program compares between the control and the PC folder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareState {
+    Same,
+    Different,
+    OnlyCnc,
+    OnlyPc,
+}
+
+impl CompareState {
+    pub fn label(self) -> &'static str {
+        match self {
+            CompareState::Same => "gleich",
+            CompareState::Different => "abweichend",
+            CompareState::OnlyCnc => "nur Steuerung",
+            CompareState::OnlyPc => "nur PC",
+        }
+    }
+}
+
+/// Versions of one program and the differences between two of them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistoryView {
+    pub name: String,
+    pub versions: Vec<Version>,
+    /// Indexes into `versions` (0 = newest).
+    pub old: usize,
+    pub new: usize,
+    pub diff: Vec<String>,
+}
+
+/// Compare the programs of the control (`cnc`: name, data) with the files of the PC folder.
+pub fn compare_with_pc(cnc: &[(String, Vec<u8>)], pc: &[PcFile]) -> BTreeMap<String, CompareState> {
+    let mut out = BTreeMap::new();
+    for (name, data) in cnc {
+        let copies: Vec<Vec<u8>> = pc
+            .iter()
+            .filter(|f| f.program.as_deref() == Some(name.as_str()))
+            .filter_map(|f| std::fs::read(&f.path).ok())
+            .collect();
+        let state = if copies.is_empty() {
+            CompareState::OnlyCnc
+        } else if copies.iter().any(|c| same_content(c, data)) {
+            CompareState::Same
+        } else {
+            CompareState::Different
+        };
+        out.insert(name.clone(), state);
+    }
+    for name in pc.iter().filter_map(|f| f.program.clone()) {
+        out.entry(name).or_insert(CompareState::OnlyPc);
+    }
+    out
 }
 
 /// Why a job runs (what to do with its result).
@@ -69,6 +130,8 @@ pub enum JobPurpose {
     Files,
     /// Read `%TT` for the comparison on the tools page.
     ToolsRead,
+    /// Fetch everything and compare with the PC folder.
+    Compare,
 }
 
 /// State of the page.
@@ -95,6 +158,12 @@ pub struct ExternState {
     /// Unverified settings: spelling of the identification (found by reading or chosen by the
     /// operator) and pause before every request.
     pub options: ExternOptions,
+    /// Last comparison control ↔ PC folder (program name → state).
+    pub compare: BTreeMap<String, CompareState>,
+    /// PC files marked for sending together.
+    pub marked: Vec<PathBuf>,
+    /// Version history shown below the lists.
+    pub history: Option<HistoryView>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -128,6 +197,20 @@ pub enum ExternAction {
     Structure(String),
     /// Fetch every program and `%TT` into a new backup folder.
     BackupAll,
+    /// Fetch everything (as a backup) and compare with the PC folder.
+    Compare,
+    /// Mark/unmark a PC file for sending together.
+    ToggleMark(PathBuf),
+    /// Open the confirmation for sending the marked files.
+    AskSendMany,
+    /// Show the stored versions of a program.
+    History(String),
+    /// Compare two versions (indexes, 0 = newest).
+    HistoryPick {
+        old: usize,
+        new: usize,
+    },
+    CloseHistory,
 }
 
 /// Result of a job as handed from the worker to the UI.
@@ -206,6 +289,23 @@ fn store_new(dir: &Path, stem: &str, data: &[u8]) -> Result<PathBuf, String> {
     Ok(path)
 }
 
+/// Short label of a version: date and folder/file.
+pub fn version_label(v: &Version) -> String {
+    let when = chrono::DateTime::<chrono::Local>::from(v.modified).format("%d.%m.%Y %H:%M:%S");
+    let folder =
+        v.path.parent().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let file = v.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    format!("{when}  {folder}/{file}")
+}
+
+fn history_diff(versions: &[Version], old: usize, new: usize) -> Vec<String> {
+    let (Some(a), Some(b)) = (versions.get(old), versions.get(new)) else { return Vec::new() };
+    match (std::fs::read(&a.path), std::fs::read(&b.path)) {
+        (Ok(x), Ok(y)) => diff_lines(&x, &y, &version_label(a), &version_label(b)),
+        _ => vec!["Datei nicht lesbar.".into()],
+    }
+}
+
 /// Readable text of NC data for the viewer (control characters shown as `<04>`).
 pub fn readable(data: &[u8]) -> String {
     let mut out = String::new();
@@ -275,6 +375,39 @@ impl DeckelApp {
             ExternAction::Refresh => self.extern_run(ExternJob::Directory, JobPurpose::Files),
             ExternAction::Release => self.extern_run(ExternJob::Release, JobPurpose::Files),
             ExternAction::BackupAll => self.extern_run(ExternJob::BackupAll, JobPurpose::Files),
+            ExternAction::Compare => self.extern_run(ExternJob::BackupAll, JobPurpose::Compare),
+            ExternAction::ToggleMark(path) => {
+                if let Some(at) = self.ext.marked.iter().position(|p| *p == path) {
+                    self.ext.marked.remove(at);
+                } else {
+                    self.ext.marked.push(path);
+                }
+            }
+            ExternAction::AskSendMany => {
+                let items: Vec<(PathBuf, String)> = self
+                    .ext
+                    .marked
+                    .iter()
+                    .map(|p| {
+                        let data = std::fs::read(p).unwrap_or_default();
+                        (p.clone(), suggested_number(p, &data))
+                    })
+                    .collect();
+                if items.is_empty() {
+                    self.ext.status = Some((false, "Zuerst Dateien rechts ankreuzen.".into()));
+                } else {
+                    self.ext.dialog = Some(ExternDialog::SendMany { items });
+                }
+            }
+            ExternAction::History(name) => self.open_history(&name),
+            ExternAction::HistoryPick { old, new } => {
+                if let Some(h) = self.ext.history.as_mut() {
+                    h.old = old.min(h.versions.len().saturating_sub(1));
+                    h.new = new.min(h.versions.len().saturating_sub(1));
+                    h.diff = history_diff(&h.versions, h.old, h.new);
+                }
+            }
+            ExternAction::CloseHistory => self.ext.history = None,
             ExternAction::Structure(name) => match check_name(&name, false) {
                 Ok(()) => self.extern_run(ExternJob::Structure(name), JobPurpose::Files),
                 Err(err) => self.ext.status = Some((false, err)),
@@ -309,6 +442,8 @@ impl DeckelApp {
             }
             ExternAction::SetPcDir(dir) => {
                 self.ext.pc_dir = Some(dir);
+                self.ext.compare.clear();
+                self.ext.marked.clear();
                 self.refresh_pc();
             }
             ExternAction::RefreshPc => self.refresh_pc(),
@@ -329,17 +464,20 @@ impl DeckelApp {
         match dialog {
             ExternDialog::Send { path, to } => {
                 check_name(to, true)?;
-                let original = std::fs::read(path).map_err(|e| format!("Datei nicht lesbar: {e}"))?;
-                let program = LoadedProgram::new(path.clone(), original, &self.profile, false);
-                let payload = program.payload.ok_or_else(|| {
-                    format!(
-                        "Datei nicht sendefertig: {}",
-                        program.transform_error.unwrap_or_else(|| "Prüffehler".into())
-                    )
-                })?;
-                let (data, _) =
-                    deckellink_core::transfer::dnc_transfer::adapt_program_name(&format!("  %{to}"), &payload.data)?;
-                Ok(ExternJob::Send { name: to.clone(), data })
+                Ok(ExternJob::Send { name: to.clone(), data: self.prepared(path, to)? })
+            }
+            ExternDialog::SendMany { items } => {
+                let mut jobs = Vec::new();
+                for (path, to) in items {
+                    let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    check_name(to, true).map_err(|e| format!("{file}: {e}"))?;
+                    if jobs.iter().any(|(n, _): &(String, Vec<u8>)| n == to) {
+                        return Err(format!("%{to} ist mehrfach gewählt."));
+                    }
+                    let data = self.prepared(path, to).map_err(|e| format!("{file}: {e}"))?;
+                    jobs.push((to.clone(), data));
+                }
+                Ok(ExternJob::SendMany(jobs))
             }
             ExternDialog::Copy { from, to } => {
                 check_name(to, true)?;
@@ -371,6 +509,34 @@ impl DeckelApp {
                 Ok(ExternJob::ReplaceTools { data: data.clone() })
             }
         }
+    }
+
+    /// Checked and prepared data of a PC file for program `to` (head and checksums adapted;
+    /// the file itself is not changed).
+    fn prepared(&self, path: &Path, to: &str) -> Result<Vec<u8>, String> {
+        let original = std::fs::read(path).map_err(|e| format!("Datei nicht lesbar: {e}"))?;
+        let program = LoadedProgram::new(path.to_path_buf(), original, &self.profile, false);
+        let payload = program.payload.ok_or_else(|| {
+            format!("Datei nicht sendefertig: {}", program.transform_error.unwrap_or_else(|| "Prüffehler".into()))
+        })?;
+        let (data, _) =
+            deckellink_core::transfer::dnc_transfer::adapt_program_name(&format!("  %{to}"), &payload.data)?;
+        Ok(data)
+    }
+
+    /// Show the stored versions of program `name` (PC folder, received files, backups).
+    pub fn open_history(&mut self, name: &str) {
+        let name = name.trim().trim_start_matches('%').to_string();
+        let dirs = version_dirs(&[self.pc_dir(), self.paths.received.clone()], &self.paths.backups);
+        let versions = find_versions(&dirs, &name);
+        if versions.is_empty() {
+            self.ext.status = Some((false, format!("Keine gespeicherte Fassung von %{name} gefunden.")));
+            self.ext.history = None;
+            return;
+        }
+        let (old, new) = (usize::from(versions.len() > 1), 0);
+        let diff = history_diff(&versions, old, new);
+        self.ext.history = Some(HistoryView { name, versions, old, new, diff });
     }
 
     fn extern_confirm(&mut self) {
@@ -513,6 +679,10 @@ impl DeckelApp {
         if let Some(dir) = &outcome.directory {
             self.apply_directory(dir);
         }
+        if outcome.job.writes() {
+            // the control changed: an old comparison is no longer true
+            self.ext.compare.clear();
+        }
         let report = match outcome.result {
             Ok(report) => report,
             Err(err) => {
@@ -535,6 +705,23 @@ impl DeckelApp {
                         .into();
                 } else if report.ok {
                     text = format!("{} Programme in der Steuerung.", self.ext.cnc.len());
+                }
+            }
+            (ExternJob::BackupAll, Some(out)) if outcome.purpose == JobPurpose::Compare => {
+                self.apply_directory(out);
+                self.ext.compare = compare_with_pc(&report.files, &self.ext.pc_files);
+                let count = |s: CompareState| self.ext.compare.values().filter(|v| **v == s).count();
+                text = format!(
+                    "Vergleich mit {}: {} gleich, {} abweichend, {} nur in der Steuerung, {} nur auf dem PC. \
+                     (Stand der Steuerung gesichert.)",
+                    self.pc_dir().display(),
+                    count(CompareState::Same),
+                    count(CompareState::Different),
+                    count(CompareState::OnlyCnc),
+                    count(CompareState::OnlyPc)
+                );
+                if !report.ok {
+                    text.push_str(&format!(" {}", report.text));
                 }
             }
             (ExternJob::BackupAll, Some(out)) => {
