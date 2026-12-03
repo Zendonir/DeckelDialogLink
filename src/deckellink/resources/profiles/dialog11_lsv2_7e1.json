@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
   "id": "dialog11_lsv2_7e1",
-  "display_name": "DIALOG 11 – LSV2 4800 7E1 (Nachladebetrieb)",
-  "description": "Profil C. LSV2-Protokoll (DIN 66019 Basisverfahren: ENQ, DLE 0/1, DLE STX ... DLE ETX + BCC, EOT) für Übertragung und NC-Nachladebetrieb. Schnittstellenparameter und Telegrammaufbau sind ANNAHMEN und NICHT an einer realen DIALOG 11 verifiziert.",
+  "display_name": "DIALOG 11 – DNC/LSV2 9600 7E1 (Gerät 6)",
+  "description": "Profil C. LSV2-Protokoll (DIN 66019 Basisverfahren: ENQ, DLE 0/1, DLE STX ... DLE ETX + BCC, EOT) für Übertragung und NC-Nachladebetrieb. Schnittstellenparameter 9600 7E1 und Protokoll LSV2 an der FP2A in KONFIG I/O abgelesen (Gerät 6 DNC, 2026-12-03); Rahmung, BCC und Telegrammaufbau sind ANNAHMEN und NICHT verifiziert.",
   "machine": {
     "manufacturer": "DECKEL",
     "model": "FP2A",
@@ -10,7 +10,7 @@
   },
   "verification_status": "unverified",
   "serial": {
-    "baud_rate": 4800,
+    "baud_rate": 9600,
     "data_bits": 7,
     "parity": "even",
     "stop_bits": 1,

@@ -335,10 +335,14 @@ def process_received(result: ReceiveResult, profile: Profile) -> ReceivedProgram
             f"{raw.count(0)} Nullbyte(s) im Rohdatenstrom"
             + (" - in der NC-Datei entfernt." if profile.receive.strip_null_bytes else ".")
         )
-    complete = (
-        result.state is ReceiveState.COMPLETED
-        and result.end_reason in (EndReason.END_SEQUENCE, EndReason.INACTIVITY, EndReason.EOT)
-        and (analysis.has_program_end or not profile.transfer.program_end.strip())
+    # EOT ends every output of the DIALOG 11 (observed at the FP2A 2026-12-03: programs, tool
+    # and parameter files end with "?", a checksum line and EOT, programs not necessarily with M30)
+    complete = result.state is ReceiveState.COMPLETED and (
+        result.end_reason is EndReason.EOT
+        or (
+            result.end_reason in (EndReason.END_SEQUENCE, EndReason.INACTIVITY)
+            and (analysis.has_program_end or not profile.transfer.program_end.strip())
+        )
     )
     if not complete:
         notes.append("Programm ist möglicherweise UNVOLLSTÄNDIG - nicht ungeprüft verwenden.")

@@ -224,7 +224,9 @@ def test_receive_ends_on_eot_without_program_end(profile_a: Profile, clock: Fake
     receiver, _ = receive(profile_a, SimulationConfig(machine_program=data), clock)
     result = receiver.receive()
     assert result.end_reason is EndReason.EOT and result.raw == data
-    assert not process_received(result, profile_a).complete  # NC profile still requires M30/M2
+    # EOT marks the end of a complete output (observed at the FP2A 2026-12-03: '!!' outputs
+    # programs without M30), so it counts as complete for every profile.
+    assert process_received(result, profile_a).complete
     assert process_received(result, parameter_profile(profile_a)).complete
 
 

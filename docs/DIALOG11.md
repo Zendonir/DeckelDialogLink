@@ -1,6 +1,35 @@
 # DECKEL FP2A / DIALOG 11 – bekannte und angenommene Eigenschaften
 
-> **Status:** Keine der folgenden Kommunikationseigenschaften wurde im Rahmen dieses Projekts an einer realen DIALOG 11 geprüft. Alle Tests liefen gegen den eingebauten Simulator. Maßgeblich sind die Maschinenunterlagen und die Einstellungen an Ihrer Steuerung.
+> **Status:** Bis auf die unten aufgeführten Beobachtungen vom 2026-12-03 wurde keine Kommunikationseigenschaft an einer realen DIALOG 11 geprüft. Maßgeblich sind die Maschinenunterlagen und die Einstellungen an Ihrer Steuerung.
+
+## Beobachtungen an einer realen FP2A (2026-12-03)
+
+An einer FP2A (Maschine 2819-1110, Softwarestand 4.274) wurden folgende Punkte abgelesen bzw. beim ersten Auslesen beobachtet. Die mitgelieferten Profile bleiben trotzdem `unverified`, bis Senden, Einlesen und Nachladebetrieb geprüft sind.
+
+**KONFIG I/O (abgelesen):**
+
+| Gerät | Bezeichnung | Baud | Daten | Stopp | Parität | Protokoll |
+|---|---|---|---|---|---|---|
+| 5 | RS232 | 4800 | 7 | 1 | gerade (EVEN) | keines |
+| 6 | DNC | 9600 | 7 | 1 | gerade (EVEN) | LSV2 |
+| 7 | CASS | 300 | – | – | – | – |
+
+Das Profil `dialog11_lsv2_7e1` ist deshalb auf 9600 Baud gestellt (Gerät 6). Für Gerät 5 passt `dialog11_7e1_none` (4800 7E1). Mit dem Profil `dialog11_7n1_rtscts` waren die empfangenen Daten zwar lesbar, die Steuerung arbeitet laut KONFIG I/O aber mit gerader Parität – zum Senden das 7E1-Profil verwenden.
+
+**Bedienung an der Steuerung (DATEN-TRANSFER → Auslesen):**
+
+- In der Zeile BEFEHLE ist `%` vorgegeben. `%10` gibt Programm 10 aus.
+- `%` allein ergibt die Meldung **5208 Syntaxfehler**.
+- `%` löschen und `!!` eingeben gibt **alle** Dateien aus (Programme, Werkzeugdatei, …).
+
+**Dateiaufbau einer Ausgabe (beobachtet):**
+
+- Jede Datei beginnt mit einer Zeile `%Name`, dann folgt der Inhalt, dann eine Zeile `?` und eine Zeile mit 4 Zeichen (vermutlich Prüfsumme, hexadezimal).
+- Ein Programm besteht aus zwei Dateien: Kopf `%10   ( -D11-000028- - - )` und Inhalt `%10*%   ( -D11-000028- - - )` mit den NC-Sätzen.
+- Werkzeugdatei: `%TT`, je Werkzeug eine Zeile wie `TT1 I/M:M R4 L160 S0 (3D Taster)`.
+- Maschinenparameter: Gruppen `%MPGnn (Name)`, 23 Gruppen.
+- Die gesamte Ausgabe endet mit `EOT`. Programme enthalten nicht zwingend `M30`; `EOT` gilt deshalb beim Empfang als vollständiges Ende.
+- **Der Prüfsummen-Algorithmus ist unbekannt.** DeckelLink berechnet ihn nicht. Unverändert empfangene Dateien enthalten die Originalprüfsummen; aus Vorlagen erzeugte Dateien (z. B. Werkzeugdateien) haben keine gültige Prüfsumme – ob die Steuerung sie dann annimmt, ist offen.
 
 ## Schnittstelle
 

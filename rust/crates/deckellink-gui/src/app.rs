@@ -156,6 +156,8 @@ pub enum Action {
     StartCapture,
     /// Open the folder with recordings and raw data in the file manager.
     OpenRawFolder,
+    /// Start or end the DNC receive (LSV2 profile only).
+    ToggleDnc,
 }
 
 /// Open modal dialog.
@@ -256,6 +258,12 @@ pub struct DeckelApp {
     pub test_machine: Option<String>,
     /// Current recording of the terminal page (file being written).
     pub capture_file: Option<PathBuf>,
+    /// DNC receive: after each LSV2 transmission the next receive starts automatically.
+    pub dnc_active: bool,
+    /// Transmissions received during the current DNC session.
+    pub dnc_count: usize,
+    /// Start of the current receive (a failure within seconds is a port problem, not a timeout).
+    pub receive_started_at: Option<std::time::Instant>,
 }
 
 impl std::fmt::Debug for DeckelApp {
@@ -341,6 +349,9 @@ impl DeckelApp {
             run_clock: deckellink_core::clock::SystemClock::default(),
             test_machine: None,
             capture_file: None,
+            dnc_active: false,
+            dnc_count: 0,
+            receive_started_at: None,
             config,
         };
         app.refresh_archive();
@@ -587,6 +598,28 @@ impl DeckelApp {
             Action::SimulateProgram => self.simulate_loaded_program(),
             Action::Lib(action) => self.handle_lib(action),
             Action::StartCapture => self.start_capture(),
+            Action::ToggleDnc => {
+                if self.dnc_active {
+                    self.dnc_active = false;
+                    if let Some(task) = self.task.as_ref().filter(|t| t.kind == TaskKind::Receive) {
+                        task.cancel();
+                    }
+                    self.log.info(format!("DNC-Empfang beendet ({} Übertragungen)", self.dnc_count));
+                } else if !self.profile.protocol.is_lsv2() {
+                    self.message = Some(
+                        "DNC braucht ein LSV2-Profil (an der CNC Gerät 6 DNC: 9600 7E1 LSV2) – unter 7 Einstellungen wählen."
+                            .into(),
+                    );
+                } else if !self.busy() {
+                    self.dnc_active = true;
+                    self.dnc_count = 0;
+                    self.log.info(format!("DNC-Empfang gestartet auf {}", self.port_label()));
+                    self.start_receive();
+                    if !self.busy() {
+                        self.dnc_active = false;
+                    }
+                }
+            }
             Action::OpenRawFolder => {
                 let dir = self.paths.raw.clone();
                 let _ = std::fs::create_dir_all(&dir);
@@ -709,6 +742,7 @@ impl DeckelApp {
         self.receive_progress = None;
         self.page = Page::Receive;
         self.log.info(format!("Empfang gestartet (Profil {}, Port {})", profile.id, self.port_label()));
+        self.receive_started_at = Some(std::time::Instant::now());
         self.spawn(TaskKind::Receive, move |token, sink| {
             let clock = SystemClock::default();
             let result = if profile.protocol.is_lsv2() {
@@ -910,8 +944,25 @@ impl DeckelApp {
         if summary.complete {
             self.commissioning_auto("receive", "Empfang erfolgreich");
         }
+        let received = summary.bytes > 0;
         self.receive_summary = Some(summary);
         self.refresh_archive();
+        // DNC: wait for the next transmission of the CNC; port errors and Cancel end it
+        if self.dnc_active {
+            if received {
+                self.dnc_count += 1;
+            }
+            // waiting without data ends regularly after the link timeout; a failure right after
+            // the start means the port cannot be used
+            let quick = self.receive_started_at.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3));
+            let port_problem = self.receive_error.is_some() && !received && quick;
+            if result.state == ReceiveState::Cancelled || port_problem {
+                self.dnc_active = false;
+                self.log.info(format!("DNC-Empfang beendet ({} Übertragungen)", self.dnc_count));
+            } else {
+                self.actions.push(Action::StartReceive);
+            }
+        }
     }
 
     pub fn refresh_archive(&mut self) {

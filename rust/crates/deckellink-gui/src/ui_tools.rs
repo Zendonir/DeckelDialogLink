@@ -172,11 +172,12 @@ fn tool_form(app: &mut DeckelApp, ui: &mut Ui) {
 /// Tool file template (format of the control unknown, not verified).
 fn tool_template(app: &mut DeckelApp, ui: &mut Ui) {
     screen_box(ui, "Werkzeugdatei für die Steuerung (Vorlage, NICHT verifiziert)", |ui| {
-        message(ui, Tone::Warn, "Format der DIALOG 11 nicht bekannt", |ui| {
+        message(ui, Tone::Warn, "Format der DIALOG 11 nur teilweise bekannt", |ui| {
             ui.label(format!(
-                "Zuerst eine Werkzeugdatei an der Steuerung ausgeben und auf der Seite Empfangen aufnehmen. Diese Datei \
-                 kann unverändert zurückgesendet werden. Die Vorlage genau nach dem Zeilenaufbau dieser Datei einrichten; \
-                 sie wird zum Erzeugen und zum Einlesen (gemessene Längen) verwendet. Platzhalter: {}",
+                "An der FP2A beobachtet (03.12.2026): %TT, dann je Werkzeug 'TT1 I/M:M R4 L160 S0 (3D Taster)', am Ende \
+                 '?' und eine Prüfsumme, deren Berechnung unbekannt ist – erzeugte Dateien haben deshalb keine \
+                 Prüfsumme. Eine an der Steuerung ausgegebene Werkzeugdatei kann unverändert zurückgesendet werden. \
+                 Die Vorlage wird zum Erzeugen und zum Einlesen (gemessene Längen) verwendet. Platzhalter: {}",
                 PLACEHOLDERS.join(" ")
             ));
         });
@@ -204,6 +205,13 @@ fn tool_template(app: &mut DeckelApp, ui: &mut Ui) {
             ui.end_row();
         });
         ui.horizontal(|ui| {
+            if ui
+                .add(screen_key("Beobachtetes Format eintragen"))
+                .on_hover_text("%TT / TT{T} I/M:M R{R} L{L} S0 ({NAME}) – an der FP2A beobachtet, nicht verifiziert")
+                .clicked()
+            {
+                app.push(Action::Lib(LibAction::TemplateObserved));
+            }
             if ui.add(screen_key("Vorlage speichern")).clicked() {
                 app.push(Action::Lib(LibAction::TemplateSave));
             }

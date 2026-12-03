@@ -278,6 +278,15 @@ impl ToolExportTemplate {
     pub fn configured(&self) -> bool {
         !self.line.trim().is_empty()
     }
+
+    /// Layout of the tool file as observed in one output of a real FP2A on 2026-12-03
+    /// (`%TT`, then `TT1 I/M:M R4 L160 S0 (3D Taster)`). The meaning of `I/M:M` and `S0` is
+    /// unknown, they are kept literally. Each file of the control ends with `?` and a
+    /// checksum whose algorithm is unknown, so no footer is generated: a file created from
+    /// this template carries no valid checksum (not verified whether the control accepts it).
+    pub fn observed_dialog11() -> Self {
+        Self { header: "%TT".into(), line: "TT{T} I/M:M R{R} L{L} S0 ({NAME})".into(), footer: String::new() }
+    }
 }
 
 /// Tool calls of a program that are missing in the tool table.
@@ -469,6 +478,15 @@ pub fn parse_tool_file(data: &[u8], template: &ToolExportTemplate) -> Result<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn observed_dialog11_template_reads_received_tool_file() {
+        let data = b"%TT\r\nTT1 I/M:M R4 L160 S0 (3D Taster)\r\nTT12 I/M:M R2.5 L98.25 S0 (Fraeser D5)\r\n?\r\n0819\r\n\x04\r\n";
+        let tools = parse_tool_file(data, &ToolExportTemplate::observed_dialog11()).unwrap_or_default();
+        let values: Vec<(i64, Option<f64>, Option<f64>)> =
+            tools.iter().map(|t| (t.number, t.radius, t.length)).collect();
+        assert_eq!(values, vec![(1, Some(4.0), Some(160.0)), (12, Some(2.5), Some(98.25))]);
+    }
 
     #[test]
     fn repr_and_format_like_python() {

@@ -398,9 +398,12 @@ pub fn process_received(result: &ReceiveResult, profile: &Profile) -> ReceivedPr
         let suffix = if profile.receive.strip_null_bytes { " - in der NC-Datei entfernt." } else { "." };
         notes.push(format!("{nulls} Nullbyte(s) im Rohdatenstrom{suffix}"));
     }
+    // EOT ends every output of the DIALOG 11 (observed at the FP2A 2026-12-03: programs, tool
+    // and parameter files end with "?", a checksum line and EOT, programs not necessarily with M30)
     let complete = result.state == ReceiveState::Completed
-        && matches!(result.end_reason, EndReason::EndSequence | EndReason::Inactivity | EndReason::Eot)
-        && (analysis.has_program_end || profile.transfer.program_end.trim().is_empty());
+        && (result.end_reason == EndReason::Eot
+            || (matches!(result.end_reason, EndReason::EndSequence | EndReason::Inactivity)
+                && (analysis.has_program_end || profile.transfer.program_end.trim().is_empty())));
     if !complete {
         notes.push("Programm ist möglicherweise UNVOLLSTÄNDIG - nicht ungeprüft verwenden.".into());
     }
@@ -462,7 +465,7 @@ mod tests {
         let params = b"%MPG00 (KOPF)\r\nM65000 X\r\n?\r\n1234\r\n\x04\r\n";
         let (result, _) = receive(&profile(), machine(params));
         assert_eq!((result.end_reason, result.raw.as_slice()), (EndReason::Eot, &params[..]));
-        assert!(!process_received(&result, &profile()).complete);
+        assert!(process_received(&result, &profile()).complete, "EOT ends a complete transmission");
         let mut no_eot = profile();
         no_eot.receive.end_on_eot = false;
         let (result, _) = receive(&no_eot, machine(b"N10 G00\r\n\x04\r\n"));

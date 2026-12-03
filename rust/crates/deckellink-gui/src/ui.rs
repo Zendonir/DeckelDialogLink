@@ -142,7 +142,11 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
                 key("EMPFANGENE\nDATEIEN", Action::Navigate(Page::Programs), true),
                 key("MITSCHNITT", Action::Navigate(Page::Terminal), true),
                 key("FORMAT\nMITLESEN", Action::StartFormatDetect, app.receive_gate().allowed),
-                None,
+                if app.dnc_active {
+                    styled("DNC\nBEENDEN", Action::ToggleDnc, true, KeyStyle::Cancel)
+                } else {
+                    key("DNC-\nEMPFANG", Action::ToggleDnc, idle && app.profile.protocol.is_lsv2())
+                },
                 None,
                 cancel,
             ]
@@ -819,6 +823,37 @@ fn transfer_page(app: &mut DeckelApp, ui: &mut Ui) {
 }
 
 fn receive_page(app: &mut DeckelApp, ui: &mut Ui) {
+    screen_box(ui, "Bedienung an der DIALOG 11 (an der FP2A beobachtet)", |ui| {
+        fields(
+            ui,
+            "cnc-hint",
+            &[
+                ("Menü", "Hilfsbetriebsart DATEN-TRANSFER (3 8 7) → F2 Auslesen".into()),
+                ("Gerät", "5 = RS232 4800 7E1 ohne Protokoll · 6 = DNC 9600 7E1 LSV2 (laut KONFIG I/O)".into()),
+                ("Befehle", "vorbelegt ist % – Programmnummer dahinter, z. B. %10 für Programm 10".into()),
+                ("Alles", "% löschen und !! eingeben – dann gibt die Steuerung alle Dateien aus".into()),
+                ("Fehler", "nur % ohne Nummer → 5208: Syntaxfehler".into()),
+            ],
+        );
+        ui.label(RichText::new("Erst hier F1 EMPFANG STARTEN, dann an der CNC START drücken.").color(DIM));
+    });
+    if app.dnc_active {
+        message(ui, Tone::Info, "DNC-Empfang aktiv", |ui| {
+            ui.label(format!(
+                "DeckelLink wartet dauerhaft auf Übertragungen der CNC (LSV2, {}). Bisher empfangen: {}. Jede \
+                 Übertragung wird als eigene Datei gespeichert; F6 beendet den DNC-Empfang.",
+                app.profile.serial.frame(),
+                app.dnc_count
+            ));
+            ui.label(
+                RichText::new(
+                    "Programme von der CNC anfordern (DNC lokal „Laden“) ist noch nicht möglich – der Inhalt dieser \
+                     Anforderung ist unbekannt. Die Telegramme stehen im Terminal und in den gespeicherten Dateien.",
+                )
+                .color(DIM),
+            );
+        });
+    }
     screen_box(ui, "Empfang", |ui| {
         ui.label("Ablauf: F1 EMPFANG STARTEN, danach die Programmausgabe an der CNC auslösen.");
         ui.label(

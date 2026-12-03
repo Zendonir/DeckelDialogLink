@@ -1,33 +1,33 @@
 # Verifikations-Checkliste DECKEL FP2A / DIALOG 11
 
-Alle Punkte sind **offen**. DeckelLink wurde bisher ausschließlich gegen den Simulator getestet. Bitte Ergebnisse mit Datum, Maschinennummer, Steuerungs-/Softwarestand und Prüfer eintragen.
+Erste Punkte wurden am 2026-12-03 an einer FP2A abgelesen bzw. beim Auslesen beobachtet (siehe [DIALOG11.md](DIALOG11.md)); alle anderen sind offen. Bitte Ergebnisse mit Datum, Maschinennummer, Steuerungs-/Softwarestand und Prüfer eintragen.
 
 | # | Punkt | Annahme / Standard in DeckelLink | Profilfeld | Ergebnis an realer FP2A |
 |---|---|---|---|---|
-| 1 | Tatsächliche Baudrate | 4800 (beide Profile); laut Trainingshandbuch an der Steuerung bis 19200 einstellbar (KONFIG I/O) | `serial.baud_rate` | offen (an der CNC unter KONFIG I/O ablesen) |
-| 2 | Datenbits | 7 | `serial.data_bits` | offen |
-| 3 | Parität | Profil A: keine · Profil B: gerade | `serial.parity` | offen |
-| 4 | Stoppbits | 1 | `serial.stop_bits` | offen |
+| 1 | Tatsächliche Baudrate | 4800 (beide Profile); laut Trainingshandbuch an der Steuerung bis 19200 einstellbar (KONFIG I/O) | `serial.baud_rate` | **abgelesen 2026-12-03:** Gerät 5 RS232 4800, Gerät 6 DNC 9600 (KONFIG I/O) |
+| 2 | Datenbits | 7 | `serial.data_bits` | **abgelesen 2026-12-03:** 7 (Gerät 5 und 6) |
+| 3 | Parität | Profil A: keine · Profil B: gerade | `serial.parity` | **abgelesen 2026-12-03:** gerade (EVEN) → Profil B / C |
+| 4 | Stoppbits | 1 | `serial.stop_bits` | **abgelesen 2026-12-03:** 1 |
 | 5 | Handshake | A: RTS/CTS · B: keiner | `serial.rts_cts`, `xon_xoff`, `dsr_dtr` | offen |
 | 6 | RTS/CTS-Verhalten (wann setzt die CNC CTS? hält sie den Sender an?) | A: CTS vor Sendebeginn erforderlich, max. 30 s Wartezeit | `serial.require_cts_before_send`, `handshake_timeout_ms`, `initial_rts` | offen |
 | 7 | DTR/DSR-Verhalten | DTR initial aus, DSR nicht erforderlich | `serial.initial_dtr`, `require_dsr_before_send` | offen |
 | 8 | Genaue Steckerart an der Maschine | unbekannt | – | offen |
 | 9 | Kabelbelegung | unbekannt – keine Belegung vorgegeben | – | offen |
-| 10 | Programmkopf (Zeichen vor dem Programm, z. B. `%`, Leader, Nullbytes) | keiner; Nullbytes werden entfernt | `transfer.program_start`, `strip_null_bytes` | offen |
+| 10 | Programmkopf (Zeichen vor dem Programm, z. B. `%`, Leader, Nullbytes) | keiner; Nullbytes werden entfernt | `transfer.program_start`, `strip_null_bytes` | **beobachtet 2026-12-03 (Ausgabe):** jede Datei beginnt mit `%Name`, endet mit `?` und 4-stelliger Prüfsumme; Algorithmus unbekannt. Beim Einlesen offen |
 | 11 | Verwendung von M82 | nicht verwendet (Startsequenz leer) | `transfer.program_start` | offen |
 | 12 | Programmende | `M30,M2` (laut PLC-Programm einer FP2A) | `transfer.program_end`, `receive.end_sequence` | teilweise (Quelle PLC) |
 | 13 | Notwendige Zeichen nach M30 (CRLF? weitere?) | CRLF, danach `EOT` CRLF am Dateiende (in Parameterausgabe beobachtet); Nachlaufzeit 500 ms | `transfer.line_ending`, `transfer.send_eot_trailer`, `receive.end_on_eot`, `receive.end_grace_ms` | teilweise (EOT bei Parametern beobachtet, bei NC-Programmen offen) |
 | 14 | Maximale Zeilenlänge | Warnung ab 120 Zeichen | `transfer.max_line_length` | offen |
 | 15 | Maximale Programmgröße | Warnung ab 500 000 Bytes; Empfangslimit 2 000 000 Bytes | `transfer.max_program_bytes`, `receive.max_receive_bytes` | offen |
-| 16 | Dateinamen-/Programmnummernformat | nicht ausgewertet → `RECEIVED_<Zeit>.nc` | `receive.program_name_pattern` | offen |
+| 16 | Dateinamen-/Programmnummernformat | nicht ausgewertet → `RECEIVED_<Zeit>.nc` | `receive.program_name_pattern` | teilweise: Ausgabe enthält `%10` (Kopf) und `%10*%` (Inhalt); Bedienung `%10` = Programm 10, `!!` = alles, `%` allein = Fehler 5208 |
 | 17 | Verhalten bei Sonderzeichen (Tab, `;`, Kommentare in Klammern, Kleinbuchstaben) | Tabs → Leerzeichen; `;`-Zeilen und Kommentare werden beibehalten (Warnung) | `transfer.tab_handling`, `skip_semicolon_lines`, `comment_handling` | offen |
 | 18 | Verhalten beim Empfang (Startbedienung an CNC, Pausen, Ende) | Ende per M30 + Zeilenende oder 5 s Inaktivität; Wartezeit auf erste Daten 120 s | `receive.*` | offen |
 | 19 | Verhalten beim Senden (Einlesebereitschaft, notwendige Start-/Endverzögerung, Zeichenverzögerung) | 1000 ms Start-/Endverzögerung, keine Zeichen-/Paketverzögerung | `transfer.start_delay_ms`, `end_delay_ms`, `character_delay_ms`, `packet_*` | offen |
 | 20 | Möglichkeit oder Unmöglichkeit von Drip-Feed (Nachladebetrieb) | über LSV2 implementiert, CNC-gesteuert über Quittungen; Nachladebetrieb laut Trainingshandbuch vorhanden (F3/F1/F8, Start in Betriebsart 2) | `protocol.*` | teilweise (Funktion dokumentiert, Protokoll offen) |
 | 21 | Zeilenende, das die CNC beim Senden ausgibt | CRLF erwartet, andere werden normalisiert | `receive.normalize_line_endings` | offen |
 | 22 | Kommentarzeichen der Steuerung | `(` … `)` | `transfer.comment_open/close` | offen |
-| 23 | Unterstützt die DIALOG 11 LSV2 / DIN 66019 überhaupt, und in welchen Betriebsarten? | ja (Annahme, Profil C) | `protocol.mode` | offen |
-| 24 | Schnittstellenparameter im LSV2-Betrieb | 4800 7E1, kein Handshake | `serial.*` (Profil C) | offen |
+| 23 | Unterstützt die DIALOG 11 LSV2 / DIN 66019 überhaupt, und in welchen Betriebsarten? | ja (Annahme, Profil C) | `protocol.mode` | teilweise: KONFIG I/O zeigt Protokoll LSV2 für Gerät 6; Betrieb offen |
+| 24 | Schnittstellenparameter im LSV2-Betrieb | 9600 7E1, kein Handshake | `serial.*` (Profil C) | teilweise: 9600 7E1 1 Stoppbit, Protokoll LSV2 für Gerät 6 DNC abgelesen 2026-12-03; Handshake offen |
 | 25 | Wer baut die Verbindung auf (ENQ vom PC oder Anforderung der CNC)? | PC sendet ENQ, alle 2 s, max. 120 s | `protocol.enq_interval_ms`, `link_timeout_ms` | offen |
 | 26 | Rahmung: transparent (`DLE STX/DLE ETX`) oder einfach (`STX/ETX`) | transparent | `protocol.transparent` | offen |
 | 27 | Bildung des BCC | XOR über Text + ETX | `protocol.bcc_mode` | offen |
@@ -37,7 +37,7 @@ Alle Punkte sind **offen**. DeckelLink wurde bisher ausschließlich gegen den Si
 | 31 | Maximale Zeit zwischen zwei Satzanforderungen im Nachladebetrieb | 10 min | `protocol.drip_feed_ack_timeout_ms` | offen |
 | 32 | Verhalten der CNC bei Abbruch (EOT vom PC, EOT von der CNC) und bei Unterbrechung der Datenzufuhr | PC sendet EOT bei Abbruch | `protocol.send_eot_on_cancel` | offen |
 | 33 | Programmausgabe der CNC per LSV2 (Empfang) | ENQ von der CNC, Ende mit EOT | – | offen |
-| 34 | Kann die DIALOG 11 Maschinenparameter über V.24 ausgeben bzw. einlesen? Bedienfolge an der Steuerung | angenommen: ja, vom Bediener ausgelöst | – | offen |
+| 34 | Kann die DIALOG 11 Maschinenparameter über V.24 ausgeben bzw. einlesen? Bedienfolge an der Steuerung | angenommen: ja, vom Bediener ausgelöst | – | **Ausgabe beobachtet 2026-12-03:** vollständig empfangen (23 Gruppen `%MPGnn`, Ende EOT); Einlesen offen |
 | 35 | Format der Parameterdatei (Kopf, Kennung, Zeilenaufbau, Ende) | `%MPGnn`/`%MDGnn (NAME)`, `Mnnnnn Wert`, `?` + 4-Hex-Prüfsumme, `EOT` – aus echter Ausgabe abgeleitet | `parameters.identification_pattern` | teilweise (Datei beobachtet, Einlesen offen) |
 | 36 | Ende der Parameterausgabe | `EOT`, ersatzweise Inaktivität 5 s | `receive.end_on_eot`, `parameters.inactivity_timeout_ms` | teilweise (EOT in Datei beobachtet) |
 | 37 | Schutz der Parametereingabe (Schlüsselschalter, Schlüsselzahl, Betriebsart) | muss an der CNC freigegeben werden | – | offen |

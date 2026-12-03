@@ -16,6 +16,8 @@ const TEMPLATE_KEYS: [&str; 3] = ["tool_export_header", "tool_export_line", "too
 pub enum LibAction {
     Tool(crate::tool_app::ToolAction),
     TemplateSave,
+    /// Fill the template with the layout observed at the FP2A (not saved yet).
+    TemplateObserved,
     /// Create the tool file for the control from the template and load it for sending.
     ToolExport,
 }
@@ -77,6 +79,11 @@ impl DeckelApp {
         if created {
             notes
                 .push("Diese Werkzeugdatei wurde aus einer Vorlage erzeugt - das Format ist NICHT verifiziert.".into());
+            notes.push(
+                "Ohne Prüfsumme: Die Steuerung schließt jede Datei mit '?' und einer Prüfsumme ab, deren Berechnung \
+                 unbekannt ist. Ob die DIALOG 11 die Datei annimmt, ist nicht geprüft."
+                    .into(),
+            );
         }
         notes
     }
@@ -104,6 +111,15 @@ impl DeckelApp {
                 }
                 self.save_config();
                 self.lib.tool_status = Some((true, "Vorlage gespeichert (nicht verifiziert).".into()));
+            }
+            LibAction::TemplateObserved => {
+                self.lib.template = ToolExportTemplate::observed_dialog11();
+                self.lib.tool_status = Some((
+                    true,
+                    "Beobachtetes Format eingetragen (%TT / TT{T} I/M:M R{R} L{L} S0 ({NAME})) – mit \
+                     \"Vorlage speichern\" übernehmen. Prüfsumme (? + 4 Zeichen) wird NICHT erzeugt."
+                        .into(),
+                ));
             }
             LibAction::ToolExport => {
                 self.export_tool_file();

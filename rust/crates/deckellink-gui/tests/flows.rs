@@ -10,6 +10,7 @@ use deckellink_core::parameters::{sample_parameters, WRITE_CONFIRMATION_PHRASE};
 use deckellink_core::profile::{builtin_profiles, profile_to_json};
 use deckellink_core::transfer::{ReceiveState, SendState};
 use deckellink_gui::app::{Action, DeckelApp, Dialog, Page};
+use deckellink_gui::lib_app::LibAction;
 use deckellink_gui::tool_app::ToolAction;
 use deckellink_gui::ui;
 
@@ -467,7 +468,6 @@ fn drip_feed_runtime_live_view_and_learning() {
 
 #[test]
 fn camcraft_import_measured_lengths_and_write_back() {
-    use deckellink_gui::lib_app::LibAction;
     use deckellink_gui::tool_cam::CamAction;
     let mut h = Harness::new("camcraft");
     std::fs::create_dir_all(&h.root).unwrap();
@@ -568,4 +568,43 @@ fn capture_writes_everything_received_and_dropped_files() {
     h.frame();
     assert_eq!(h.app.page, Page::Transfer);
     assert!(!h.app.busy() && h.app.dialog.is_none());
+}
+
+#[test]
+fn dnc_receives_until_stopped() {
+    let mut h = Harness::new("dnc");
+    h.act(Action::Navigate(Page::Receive));
+    h.act(Action::ToggleDnc);
+    assert!(!h.app.dnc_active, "plain profile: DNC needs LSV2");
+    h.act(Action::SelectProfile("dialog11_lsv2_7e1".into()));
+    h.app.test_machine = Some("lsv2_ok".into());
+    h.act(Action::ToggleDnc);
+    assert!(h.app.dnc_active && h.app.busy());
+    let start = Instant::now();
+    while h.app.dnc_count < 2 && start.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(20));
+        h.frame();
+    }
+    assert!(h.app.dnc_count >= 2, "receive restarts after each transmission");
+    h.act(Action::ToggleDnc);
+    h.wait_idle();
+    assert!(!h.app.dnc_active);
+    assert!(h.app.archive.len() >= 2, "every transmission is stored");
+}
+
+#[test]
+fn observed_tool_file_layout() {
+    let mut h = Harness::new("tooltemplate");
+    h.act(Action::Navigate(Page::Tools));
+    h.act(Action::Lib(LibAction::TemplateObserved));
+    assert_eq!(h.app.lib.template.header, "%TT");
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Add)));
+    h.app.lib.tools[0].diameter = 8.0;
+    h.app.lib.tools[0].length = 160.0;
+    h.app.lib.tools[0].name = "3D Taster".into();
+    h.act(Action::Lib(LibAction::ToolExport));
+    let path = h.app.program.as_ref().unwrap().path.clone();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.starts_with("%TT\r\nTT1 I/M:M R4 L160 S0 (3D Taster)"), "{text:?}");
+    assert!(h.app.library_send_notes(&path).iter().any(|n| n.contains("Ohne Prüfsumme")));
 }

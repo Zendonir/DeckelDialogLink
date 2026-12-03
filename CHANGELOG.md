@@ -2,6 +2,18 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.10.0-alpha.2] – 2026-12-03
+
+### Neu (Rust)
+- **DNC-Empfang** (Seite 1, F6): Mit einem LSV2-Profil wartet DeckelLink dauerhaft auf Übertragungen der CNC (an der FP2A Gerät 6 DNC) und speichert jede empfangene Datei. Nach jeder Übertragung geht der Empfang sofort wieder auf Bereitschaft; F6 oder F8 beendet ihn. Anforderungen der CNC („DNC lokal“, Programm vom PC holen) werden noch **nicht** beantwortet – dafür wird zuerst ein Mitschnitt an der Maschine gebraucht.
+- **Bedienhinweis auf der Seite Auslesen:** DATEN-TRANSFER → Auslesen, Gerät 5 (4800 7E1) oder 6 (DNC 9600 7E1 LSV2), BEFEHLE `%10` = Programm 10, `!!` = alles, `%` allein = Fehler 5208.
+- **Werkzeugdatei:** Schaltfläche „Beobachtetes Format eintragen“ (`%TT` / `TT{T} I/M:M R{R} L{L} S0 ({NAME})`). Die Prüfsumme am Dateiende (`?` + 4 Zeichen) ist unbekannt und wird nicht erzeugt; der Bestätigungsdialog weist darauf hin.
+
+### Geändert (Rust und Python)
+- Empfang: Endet die Übertragung mit `EOT`, gilt sie als vollständig, auch ohne `M30` (Ausgaben der FP2A enthalten nicht immer `M30`).
+- Profil `dialog11_lsv2_7e1`: 9600 Baud (KONFIG I/O Gerät 6 DNC, an der FP2A abgelesen). Bleibt `unverified`.
+- Dokumentation: Beobachtungen vom 03.12.2026 in `docs/DIALOG11.md` und der Verifikations-Checkliste (Schnittstellenparameter, Dateiaufbau `%Name` … `?` Prüfsumme, `EOT`, Werkzeug- und Parameterdatei).
+
 ## [Rust 0.10.0-alpha.1] – 2026-12-03
 
 ### Geändert (Rust): schlank auf das Wesentliche
