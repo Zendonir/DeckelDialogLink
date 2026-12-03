@@ -46,6 +46,8 @@ pub struct CamState {
     pub preview: Option<ImportPreview>,
     pub measured: Option<(String, Vec<MeasuredRow>)>,
     pub take_radius: bool,
+    /// Add tools of the file that are not yet in the tool table (number, name, L, Ø = 2·R).
+    pub add_unknown: bool,
     pub options: WriteBackOptions,
     pub options_loaded: bool,
     pub write_preview: Option<Result<WriteBack, String>>,
@@ -178,10 +180,32 @@ impl DeckelApp {
         self.lib.cam.write_preview = None;
     }
 
+    /// A tool table received from the control (`%TT`): open the comparison so that the
+    /// tools can be taken over into the tool table (new tools included).
+    pub fn offer_received_tools(&mut self, path: &Path) {
+        self.cam_open_measured(path);
+        if let Some((_, rows)) = &self.lib.cam.measured {
+            self.lib.cam.add_unknown = true;
+            self.lib.cam.take_radius = true;
+            let new = rows.iter().filter(|r| !r.known).count();
+            self.message = Some(format!(
+                "Werkzeugtabelle empfangen: {} Werkzeug(e), davon {new} neu. Übernehmen unter Werkzeuge → CamCraft, \
+                 Schritt 3.",
+                rows.len()
+            ));
+        }
+    }
+
     fn cam_open_measured(&mut self, path: &Path) {
-        let result = std::fs::read(path)
-            .map_err(|e| e.to_string())
-            .and_then(|data| parse_tool_file(&data, &self.lib.template).map_err(|e| e.0));
+        let result = std::fs::read(path).map_err(|e| e.to_string()).and_then(|data| {
+            // without own template the layout observed at the FP2A (%TT) is used
+            let template = if self.lib.template.configured() {
+                self.lib.template.clone()
+            } else {
+                deckellink_core::tooldb::ToolExportTemplate::observed_dialog11()
+            };
+            parse_tool_file(&data, &template).map_err(|e| e.0)
+        });
         match result {
             Ok(measured) => {
                 let rows = measured
@@ -207,6 +231,23 @@ impl DeckelApp {
     fn cam_apply_measured(&mut self) {
         let Some((name, rows)) = self.lib.cam.measured.take() else { return };
         let mut count = 0;
+        let mut added = 0;
+        if self.lib.cam.add_unknown {
+            for row in rows.iter().filter(|r| !r.known) {
+                let m = &row.measured;
+                let mut tool = deckellink_core::tooldb::Tool::new(m.number);
+                tool.name = m.name.clone().unwrap_or_default();
+                tool.length = m.length.unwrap_or(0.0);
+                if let Some(r) = m.radius.filter(|r| *r > 0.0) {
+                    tool.diameter = r * 2.0;
+                } else if let Some(d) = m.diameter.filter(|d| *d > 0.0) {
+                    tool.diameter = d;
+                }
+                self.lib.tools.push(tool);
+                added += 1;
+            }
+            self.lib.tools.sort_by_key(|t| t.number);
+        }
         for row in rows.iter().filter(|r| r.known) {
             let Some(tool) = self.lib.tools.iter_mut().find(|t| t.number == row.measured.number) else { continue };
             if let Some(length) = row.measured.length {
@@ -221,8 +262,21 @@ impl DeckelApp {
                 }
             }
         }
-        self.lib.cam.status =
-            Some((true, format!("{count} Länge(n) aus '{name}' übernommen – Werkzeugtabelle mit F4 speichern.")));
+        for row in rows.iter().filter(|r| r.known) {
+            if let (Some(tool), Some(n)) =
+                (self.lib.tools.iter_mut().find(|t| t.number == row.measured.number), row.measured.name.as_ref())
+            {
+                if tool.name.is_empty() {
+                    tool.name = n.clone();
+                }
+            }
+        }
+        self.lib.cam.status = Some((
+            true,
+            format!(
+                "{count} Länge(n) übernommen, {added} Werkzeug(e) neu aus '{name}' – Werkzeugtabelle mit F4 speichern."
+            ),
+        ));
         self.lib.cam.write_preview = None;
     }
 

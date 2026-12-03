@@ -36,7 +36,7 @@ sicher angehalten. Halten Sie die Maschine bei Störungen an der Steuerung an. D
 Nachladebetriebs nicht in den Energiesparmodus wechseln.";
 
 /// Pages reachable via the numbered keys.
-pub const NAV_PAGES: [Page; 8] = [
+pub const NAV_PAGES: [Page; 9] = [
     Page::Receive,
     Page::Transfer,
     Page::Programs,
@@ -45,6 +45,7 @@ pub const NAV_PAGES: [Page; 8] = [
     Page::Terminal,
     Page::Settings,
     Page::Log,
+    Page::Extern,
 ];
 
 /// Auxiliary functions below the page keys (label, page).
@@ -143,6 +144,20 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
                     key("DNC-\nEMPFANG", Action::ToggleDnc, idle && app.profile.protocol.is_lsv2())
                 },
                 key("SENDEN\nPC → CNC", Action::Navigate(Page::Transfer), true),
+                cancel,
+            ]
+        }
+        Page::Extern => {
+            use crate::extern_app::{ExternAction, ExternKind};
+            let k = |label: &str, kind: ExternKind| key(label, Action::Extern(ExternAction::Prepare(kind)), idle);
+            [
+                k("INHALTS-\nVERZEICHNIS", ExternKind::Directory),
+                k("PROGRAMM\nHOLEN", ExternKind::Fetch),
+                k("DATEI\nSENDEN", ExternKind::Send),
+                k("PROGRAMM\nLÖSCHEN", ExternKind::Delete),
+                k("PROGRAMM-\nSTRUKTUR", ExternKind::Structure),
+                None,
+                None,
                 cancel,
             ]
         }
@@ -649,6 +664,7 @@ fn screen(app: &mut DeckelApp, ui: &mut Ui) {
                     Page::Help => crate::ui_extra::help_page(app, ui),
                     Page::Simulator => {}
                     Page::Tools => crate::ui_tools::page(app, ui),
+                    Page::Extern => crate::ui_extern::page(app, ui),
                 }
             });
         });

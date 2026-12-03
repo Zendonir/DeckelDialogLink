@@ -637,3 +637,65 @@ fn debug_recording_with_lsv2_acknowledgements() {
     assert!(raw.with_extension("hex.txt").is_file());
     assert!(h.app.debug_summary.iter().any(|l| l.contains("LSV2-Telegramme erkannt")), "{:?}", h.app.debug_summary);
 }
+
+#[test]
+fn received_tool_table_goes_into_the_tool_table() {
+    use deckellink_gui::tool_cam::CamAction;
+    let mut h = Harness::new("tt-import");
+    std::fs::create_dir_all(&h.root).unwrap();
+    // %TT exactly as output by the FP2A on 2026-12-03 (with the stray first line) plus one more tool
+    let file = h.root.join("Werkzeugtabelle_20261203_145356.nc");
+    std::fs::write(
+        &file,
+        b"4\r\n\r\n%TT\r\nTT1 I/M:M R4 L160 S0 (3D Taster) \r\nTT12 I/M:M R2.5 L98.25 S0 (Fraeser D5)\r\n?\r\n0819\r\n",
+    )
+    .unwrap();
+    h.app.lib.template = deckellink_core::tooldb::ToolExportTemplate::default();
+    h.app.offer_received_tools(&file);
+    assert!(h.app.message.as_deref().is_some_and(|m| m.contains("2 Werkzeug(e), davon 2 neu")), "{:?}", h.app.message);
+    assert!(h.app.lib.cam.add_unknown);
+    h.act(Action::Lib(LibAction::Tool(ToolAction::Cam(CamAction::ApplyMeasured))));
+    let tools: Vec<_> = h.app.lib.tools.iter().map(|t| (t.number, t.name.clone(), t.length, t.diameter)).collect();
+    assert_eq!(tools, vec![(1, "3D Taster".into(), 160.0, 8.0), (12, "Fraeser D5".into(), 98.25, 5.0)]);
+    assert!(h.app.tools_dirty(), "saved only with F4");
+}
+
+#[test]
+fn dnc_extern_jobs_need_confirmation_and_safe_names() {
+    use deckellink_gui::extern_app::{ExternAction, ExternKind};
+    let mut h = Harness::new("extern");
+    h.act(Action::Navigate(Page::Extern));
+    let ext = |h: &mut Harness, a: ExternAction| h.act(Action::Extern(a));
+    // machine parameters are never requested remotely
+    ext(&mut h, ExternAction::SetName("%MPG".into()));
+    ext(&mut h, ExternAction::Prepare(ExternKind::Fetch));
+    assert!(h.app.ext.pending.is_none());
+    assert!(h.app.ext.status.as_ref().is_some_and(|s| s.1.contains("Maschinenparameter")));
+    // sending needs a loaded file
+    ext(&mut h, ExternAction::SetName("99".into()));
+    ext(&mut h, ExternAction::Prepare(ExternKind::Send));
+    assert!(h.app.ext.pending.is_none());
+    // deleting: only program numbers, typed number required, nothing runs without it
+    ext(&mut h, ExternAction::SetName("TT".into()));
+    ext(&mut h, ExternAction::Prepare(ExternKind::Delete));
+    assert!(h.app.ext.pending.is_none());
+    ext(&mut h, ExternAction::SetName("10".into()));
+    ext(&mut h, ExternAction::Prepare(ExternKind::Delete));
+    assert!(h.app.ext.pending.is_some());
+    h.frame();
+    h.app.ext.typed = "11".into();
+    ext(&mut h, ExternAction::Confirm);
+    assert!(h.app.ext.pending.is_some(), "wrong number typed");
+    assert!(!h.app.busy());
+    ext(&mut h, ExternAction::Discard);
+    assert!(h.app.ext.pending.is_none());
+    // the loaded file is offered as the requested program number
+    h.load_sample();
+    ext(&mut h, ExternAction::Prepare(ExternKind::Send));
+    assert!(
+        matches!(&h.app.ext.pending, Some(deckellink_core::transfer::dnc_extern::ExternJob::Send { name, .. }) if name == "10"),
+        "{:?}",
+        h.app.ext.status
+    );
+    assert!(!h.app.busy(), "nothing is sent before the confirmation");
+}

@@ -43,6 +43,10 @@ Erste Punkte wurden am 2026-12-03 an einer FP2A abgelesen bzw. beim Auslesen beo
 | 37 | Schutz der Parametereingabe (Schlüsselschalter, Schlüsselzahl, Betriebsart) | muss an der CNC freigegeben werden | – | offen |
 | 38 | Akzeptiert die Steuerung eine vollständige Parameterdatei oder nur Teilmengen? | vollständige Datei | – | offen |
 | 39 | Verhalten der Steuerung bei fehlerhafter oder abgebrochener Parametereingabe | unbekannt | – | offen |
+| 40 | DNC extern: Kennung beim Holen/Senden/Löschen (`PTPP  %10`, zwei Leerzeichen wie bei DNC lokal) | zwei Leerzeichen + `%` + Name | fest im Code (`dnc_extern::ident`) | offen |
+| 41 | DNC extern: Format des Inhaltsverzeichnisses (`R CD`) und der Programmstruktur (`R PD`) | unbekannt, Text wird unverändert angezeigt, `%`-Namen werden herausgesucht | – | offen |
+| 42 | DNC extern: Antwort auf Löschen (`M OK` / `R CLF`) | laut Handbuch | – | offen |
+| 43 | Programmnummer beim Einlesen an Anforderung anpassen (`%10` → `%99`, Prüfsummen neu) | Kopfzeilen + Prüfsummen geändert, Original unverändert | – | offen |
 | 40 | Gleiche Schnittstellenparameter/Protokoll wie für NC-Programme? | ja (gleiches Profil) | `serial.*`, `protocol.*` | offen |
 | 44 | Format der Werkzeugdatei der DIALOG 11 (Ein-/Ausgabe über Daten-Transfer) | unbekannt – nur unverändertes Zurücksenden empfangener Dateien bzw. Vorlage (unverifiziert) | Vorlage in der Werkzeugverwaltung | offen |
 | 42 | Prüfsummenverfahren der Parametergruppen | unbekannt – wird nie berechnet; geänderte Gruppe mit alter Prüfsumme wird nicht geschrieben | – | offen |

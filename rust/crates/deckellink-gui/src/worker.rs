@@ -23,6 +23,7 @@ pub enum TaskKind {
     Loopback,
     FormatDetect,
     Capture,
+    Extern,
 }
 
 impl TaskKind {
@@ -36,6 +37,7 @@ impl TaskKind {
             TaskKind::Loopback => "Loopback-Test",
             TaskKind::FormatDetect => "Datenformat mitlesen",
             TaskKind::Capture => "Mitschnitt",
+            TaskKind::Extern => "DNC extern",
         }
     }
 }
@@ -63,6 +65,7 @@ pub enum Outcome {
     Loopback(LoopbackResult),
     Format(Result<(usize, FormatGuess), UserFacingError>),
     Captured(Result<deckellink_core::debugcapture::DebugReport, UserFacingError>),
+    Extern(Box<crate::extern_app::ExternOutcome>),
 }
 
 #[derive(Debug)]

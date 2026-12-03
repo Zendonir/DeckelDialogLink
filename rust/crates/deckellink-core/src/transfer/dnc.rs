@@ -255,8 +255,24 @@ pub fn serve_output(
     let (_, ident) = split_code(request);
     let mut answer = b"PTPP".to_vec();
     answer.extend_from_slice(ident);
-    log(format!("PC → CNC: {}", text_of(&answer)));
-    send_message(link, &answer, block_s)?;
+    collect_output(link, &answer, b"R PP", wait_s, block_s, log, progress)
+}
+
+/// Send `request` (`PTPP`+id, `PTCD`, `PTPD`+id) and collect the answer of the CNC: after
+/// `M RT` one `T NB` per data telegram `data_code` until `T FD`, `T BD` or an `F` answer.
+pub fn collect_output(
+    link: &mut Lsv2Link<'_>,
+    request: &[u8],
+    data_code: &[u8],
+    wait_s: Option<f64>,
+    block_s: f64,
+    log: &mut dyn FnMut(String),
+    progress: BlockProgress<'_>,
+) -> Result<DncOutput, LinkError> {
+    let (_, ident) = split_code(request);
+    let data_label = text_of(data_code);
+    log(format!("PC → CNC: {}", text_of(request)));
+    send_message(link, request, block_s)?;
     let mut output = DncOutput { ident: text_of(ident), data: Vec::new(), blocks: 0, end: DncEnd::Finished };
     let mut expect_ready = true;
     let mut timeout = Some(RESPONSE_S);
@@ -271,11 +287,12 @@ pub fn serve_output(
         timeout = Some(RESPONSE_S);
         let (code, rest) = split_code(&message);
         let code = normalized_code(code);
-        let short = if code == b"R PP" { format!("R PP + {} Zeichen", rest.len()) } else { text_of(&message) };
+        let short =
+            if code == data_code { format!("{data_label} + {} Zeichen", rest.len()) } else { text_of(&message) };
         log(format!("CNC → PC: {short}"));
         match code.as_slice() {
             b"M RT" if expect_ready => expect_ready = false,
-            b"R PP" if !expect_ready => {
+            c if c == data_code && !expect_ready => {
                 output.data.extend_from_slice(rest);
                 output.blocks += 1;
                 progress(link, output.blocks, output.data.len());
@@ -540,6 +557,10 @@ pub(crate) mod tests {
         pub(crate) combine_last: bool,
         second: Option<Vec<u8>>,
         waiting_ack0: bool,
+        /// Data telegram code (`R PP`, `R CD` after `PTCD`, `R PD` after `PTPD`).
+        data_code: Vec<u8>,
+        /// DNC extern: answer `PTPP` with `PTPPF 12` (program missing).
+        pub(crate) refuse_fetch: bool,
         pub(crate) from_pc: Vec<String>,
         open: bool,
     }
@@ -567,9 +588,18 @@ pub(crate) mod tests {
                 combine_last: false,
                 second: None,
                 waiting_ack0: false,
+                data_code: b"R PP".to_vec(),
+                refuse_fetch: false,
                 from_pc: Vec::new(),
                 open: false,
             }
+        }
+
+        /// CNC in DNC extern: sends nothing by itself, answers the jobs of the PC.
+        pub(crate) fn idle(protocol: &ProtocolSettings, clock: Arc<dyn Clock>, blocks: &[&[u8]]) -> Self {
+            let mut cnc = Self::new(protocol, clock, b"", blocks);
+            cnc.pending.clear();
+            cnc
         }
 
         pub(crate) fn then(&mut self, request: &[u8], blocks: &[&[u8]]) {
@@ -594,15 +624,24 @@ pub(crate) mod tests {
                     self.pending.push_back(b"T WA 12".to_vec());
                 }
                 self.pending.push_back(b"T NB".to_vec());
-            } else if message.starts_with(b"PTPP") {
+            } else if message.starts_with(b"PTPP") && self.refuse_fetch {
+                self.pending.push_back(b"PTPPF 12".to_vec());
+            } else if message.starts_with(b"PTPP") || message.starts_with(b"PTCD") || message.starts_with(b"PTPD") {
+                self.data_code = match message.get(..4) {
+                    Some(b"PTCD") => b"R CD".to_vec(),
+                    Some(b"PTPD") => b"R PD".to_vec(),
+                    _ => b"R PP".to_vec(),
+                };
                 self.pending.push_back(b"M RT".to_vec());
+            } else if message.starts_with(b"R CL") {
+                self.pending.push_back(b"M OK".to_vec());
             } else if message == b"T NB" {
                 if std::mem::take(&mut self.interrupt) {
                     self.pending.push_back(b"T WA 12".to_vec());
                 }
                 match self.blocks.pop_front() {
                     Some(block) => {
-                        let mut t = b"R PP".to_vec();
+                        let mut t = self.data_code.clone();
                         t.extend_from_slice(&block);
                         self.pending.push_back(t);
                         if self.combine_last && self.blocks.is_empty() {

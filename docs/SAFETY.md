@@ -37,7 +37,15 @@ Programmstart, Achsbewegungen, Betriebsartenwahl oder ein frei beschreibbares Be
 
 ## DNC lokal (Gerät 6, ab 0.10.0-alpha.7)
 
-Mit einem LSV2-Profil arbeitet DeckelLink nach dem DNC-Protokoll des Steuerungshandbuchs 3. Den Anstoß gibt immer der Bediener an der CNC (`TDPP` zum Einlesen/Nachladen, `RDPP` zum Auslesen). DeckelLink beantwortet `TDPP` nur, wenn eine Datei auf dem PC unmittelbar vorher ausgewählt und bestätigt wurde, und überträgt sie genau einmal. Ohne Bestätigung antwortet DeckelLink mit `TDPPF ` (nicht bereit). DNC extern (Fernzugriff auf den Programmspeicher) wird nicht angeboten. Abbruch am PC sendet `T BD`.
+Mit einem LSV2-Profil arbeitet DeckelLink nach dem DNC-Protokoll des Steuerungshandbuchs 3. Den Anstoß gibt immer der Bediener an der CNC (`TDPP` zum Einlesen/Nachladen, `RDPP` zum Auslesen). DeckelLink beantwortet `TDPP` nur, wenn eine Datei auf dem PC unmittelbar vorher ausgewählt und bestätigt wurde, und überträgt sie genau einmal. Ohne Bestätigung antwortet DeckelLink mit `TDPPF ` (nicht bereit). Abbruch am PC sendet `T BD`.
+
+### DNC extern (seit 0.10.0-alpha.9, Entscheidung des Benutzers vom 03.12.2026)
+
+Wählt der Bediener an der CNC „DNC extern“, kann DeckelLink auf der Seite **DNC extern** einzelne Aufträge auslösen – ausschließlich die vier Datenaufträge des Steuerungshandbuchs 3: Inhaltsverzeichnis holen (`PTCD`/`PTPD`), Programm holen (`PTPP`), Programm senden (`PRPP`), Programm löschen (`R CL`). Einen Start- oder Steuerbefehl gibt es dort nicht, und DeckelLink sendet keinen.
+- Jeder Auftrag wird einzeln ausgelöst und unmittelbar davor bestätigt.
+- Senden: nur die auf der Seite „Senden PC → CNC“ geladene Datei, nur Programmnummern. Die Steuerung überschreibt laut Handbuch kein vorhandenes Programm.
+- Löschen: nur einzelne Programmnummern, Bestätigung durch Eintippen der Nummer. DeckelLink holt das Programm vorher und speichert es als Sicherung (`backups/dnc_extern/`); nur wenn die Sicherung vollständig gespeichert ist, folgt der Löschauftrag.
+- Maschinenparameter werden nie über DNC extern gelesen oder geändert (Kennungen mit `MP` werden abgelehnt).
 
 ## Nachladebetrieb (LSV2)
 

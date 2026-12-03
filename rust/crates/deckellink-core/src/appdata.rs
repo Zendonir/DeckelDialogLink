@@ -383,7 +383,8 @@ impl ArchivedProgram {
     }
 }
 
-/// Program name from the data if the profile pattern finds one, else `RECEIVED_<timestamp>`.
+/// Program name from the data if the profile pattern finds one, else the DIALOG 11 head name
+/// with the time (`Programm_10_<timestamp>`), else `RECEIVED_<timestamp>`.
 pub fn derive_stem(data: &[u8], pattern: &str, when: &DateTime<FixedOffset>) -> String {
     if !pattern.is_empty() {
         if let Ok(re) = Regex::new(pattern) {
@@ -396,7 +397,25 @@ pub fn derive_stem(data: &[u8], pattern: &str, when: &DateTime<FixedOffset>) -> 
             }
         }
     }
-    format!("RECEIVED_{}", when.format("%Y%m%d_%H%M%S"))
+    let stamp = when.format("%Y%m%d_%H%M%S");
+    match crate::nc::d11::program_names(data).first().map(|n| sanitize_stem(n, "")) {
+        Some(name) if !name.is_empty() => format!("{}_{stamp}", d11_label(&name)),
+        _ => format!("RECEIVED_{stamp}"),
+    }
+}
+
+/// Readable file name part for a DIALOG 11 head name (`10` → `Programm_10`, `TT` →
+/// `Werkzeugtabelle`).
+pub fn d11_label(name: &str) -> String {
+    if name.bytes().all(|b| b.is_ascii_digit()) {
+        format!("Programm_{name}")
+    } else if name == "TT" {
+        "Werkzeugtabelle".into()
+    } else if name.starts_with("MP") {
+        "Maschinenparameter".into()
+    } else {
+        format!("Datei_{name}")
+    }
 }
 
 fn read_metadata(path: &Path) -> Option<Map<String, Value>> {
@@ -601,6 +620,10 @@ mod tests {
         assert_eq!(listed.len(), 2);
         assert_eq!(listed.iter().filter(|p| p.complete() == Some(true)).count(), 1);
         assert_eq!(derive_stem(b"%PGM123\r\n", r"%PGM(\d+)", &at), "123");
+        let stamp = at.format("%Y%m%d_%H%M%S");
+        assert_eq!(derive_stem(b"\r\n%10   ( -D11- )\r\n?\r\n", "", &at), format!("Programm_10_{stamp}"));
+        assert_eq!(derive_stem(b"4\r\n%TT\r\nTT1 R4\r\n", "", &at), format!("Werkzeugtabelle_{stamp}"));
+        assert_eq!(derive_stem(b"N10 G0\r\n", "", &at), format!("RECEIVED_{stamp}"));
         let _ = fs::remove_dir_all(&dir);
     }
 

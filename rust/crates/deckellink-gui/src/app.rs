@@ -36,6 +36,8 @@ use crate::worker::{Outcome, RunningTask, TaskKind};
 pub enum Page {
     Receive,
     Transfer,
+    /// DNC extern: jobs started by the PC (directory, fetch, send, delete).
+    Extern,
     Programs,
     Parameters,
     Tools,
@@ -49,9 +51,10 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 12] = [
+    pub const ALL: [Page; 13] = [
         Page::Receive,
         Page::Transfer,
+        Page::Extern,
         Page::Programs,
         Page::Parameters,
         Page::Tools,
@@ -68,6 +71,7 @@ impl Page {
         match self {
             Page::Receive => "Empfangen CNC → PC",
             Page::Transfer => "Senden PC → CNC",
+            Page::Extern => "DNC extern",
             Page::Programs => "Empfangene Dateien",
             Page::Parameters => "Maschinenparameter",
             Page::Tools => "Werkzeuge",
@@ -155,6 +159,7 @@ pub enum Action {
     SimulateProgram,
     /// Operation on the tools page.
     Lib(crate::lib_app::LibAction),
+    Extern(crate::extern_app::ExternAction),
     /// Start recording everything the port receives into a file (stop with Cancel).
     StartCapture,
     /// Select the guided debug recording.
@@ -251,6 +256,7 @@ pub struct DeckelApp {
     pub sim: crate::sim_app::SimPage,
     pub tool_db: deckellink_core::tooldb::ToolDatabase,
     pub lib: crate::lib_app::LibState,
+    pub ext: crate::extern_app::ExternState,
     /// Program being sent and payload line -> original line (simulator follow-up).
     pub sending_path: Option<PathBuf>,
     pub send_line_map: Vec<usize>,
@@ -351,6 +357,7 @@ impl DeckelApp {
             sim: crate::sim_app::SimPage::default(),
             tool_db,
             lib: crate::lib_app::LibState::default(),
+            ext: crate::extern_app::ExternState::default(),
             sending_path: None,
             send_line_map: Vec::new(),
             run: None,
@@ -618,6 +625,7 @@ impl DeckelApp {
             Action::Sim(action) => self.handle_sim(action),
             Action::SimulateProgram => self.simulate_loaded_program(),
             Action::Lib(action) => self.handle_lib(action),
+            Action::Extern(action) => self.handle_extern(action),
             Action::StartCapture => self.start_capture(),
             Action::SelectDebugTest(index) => {
                 if index < crate::debug_tests::DEBUG_TESTS.len() && !self.busy() {
@@ -907,6 +915,7 @@ impl DeckelApp {
             Outcome::Loopback(result) => self.loopback_finished(result),
             Outcome::Format(result) => self.format_finished(result),
             Outcome::Captured(result) => self.capture_finished(result),
+            Outcome::Extern(outcome) => self.extern_finished(*outcome),
         }
     }
 
@@ -970,6 +979,11 @@ impl DeckelApp {
                     result.raw.len(),
                     stored.complete
                 ));
+                let is_tool_table = std::fs::read(&stored.nc_path)
+                    .is_ok_and(|d| deckellink_core::nc::d11::program_names(&d).first().is_some_and(|n| n == "TT"));
+                if is_tool_table && stored.complete {
+                    self.offer_received_tools(&stored.nc_path);
+                }
                 summary.stored_path = Some(stored.nc_path);
             }
             Ok(None) => self.log.warn(format!("Keine Daten empfangen ({})", result.end_reason.label())),

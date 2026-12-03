@@ -134,7 +134,7 @@ fn export_box(app: &mut DeckelApp, ui: &mut Ui) {
 }
 
 fn measured_box(app: &mut DeckelApp, ui: &mut Ui) {
-    screen_box(ui, "3 · Gemessene Längen von der DIALOG 11 einlesen", |ui| {
+    screen_box(ui, "3 · Werkzeugtabelle der DIALOG 11 übernehmen (%TT)", |ui| {
         ui.label(
             RichText::new(
                 "Längen an der Steuerung messen, die Werkzeugdatei ausgeben und auf der Seite Empfangen aufnehmen. \
@@ -195,8 +195,12 @@ fn measured_box(app: &mut DeckelApp, ui: &mut Ui) {
             });
         });
         ui.checkbox(&mut app.lib.cam.take_radius, "auch den Radius übernehmen (Ø = 2·R)");
+        ui.checkbox(
+            &mut app.lib.cam.add_unknown,
+            "Werkzeuge, die noch nicht in der Werkzeugtabelle stehen, neu anlegen (Nummer, Name, L, Ø = 2·R)",
+        );
         ui.horizontal(|ui| {
-            if ui.add(screen_key("Längen übernehmen")).clicked() {
+            if ui.add(screen_key("In Werkzeugtabelle übernehmen")).clicked() {
                 cam(app, CamAction::ApplyMeasured);
             }
             if ui.add(screen_key("Verwerfen")).clicked() {

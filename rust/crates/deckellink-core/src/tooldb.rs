@@ -419,6 +419,8 @@ pub struct MeasuredTool {
     pub length: Option<f64>,
     pub radius: Option<f64>,
     pub diameter: Option<f64>,
+    /// Name from `{NAME}` (if the template has it and the line names one).
+    pub name: Option<String>,
     /// Line in the file (1-based).
     pub line: usize,
 }
@@ -476,7 +478,8 @@ pub fn parse_tool_file(data: &[u8], template: &ToolExportTemplate) -> Result<Vec
     let mut out: Vec<MeasuredTool> = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let Some(captures) = regex.captures(line) else { continue };
-        let mut tool = MeasuredTool { number: 0, length: None, radius: None, diameter: None, line: index + 1 };
+        let mut tool =
+            MeasuredTool { number: 0, length: None, radius: None, diameter: None, name: None, line: index + 1 };
         for (placeholder, capture) in order.iter().zip(captures.iter().skip(1)) {
             let Some(value) = capture.map(|c| c.as_str()) else { continue };
             match *placeholder {
@@ -484,6 +487,7 @@ pub fn parse_tool_file(data: &[u8], template: &ToolExportTemplate) -> Result<Vec
                 "{L}" => tool.length = number(value),
                 "{R}" => tool.radius = number(value),
                 "{D}" => tool.diameter = number(value),
+                "{NAME}" => tool.name = Some(value.trim().to_string()).filter(|n| !n.is_empty()),
                 _ => {}
             }
         }
