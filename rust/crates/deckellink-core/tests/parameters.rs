@@ -34,7 +34,7 @@ fn edited_sample() -> Vec<u8> {
     String::from_utf8(sample_parameters())
         .unwrap()
         .replace("M01001 37", "M01001 38")
-        .replace("C001", "C0F1")
+        .replace("?\r\n29D4\r\n", "?\r\n29D5\r\n")
         .into_bytes()
 }
 

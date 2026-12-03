@@ -29,9 +29,12 @@ SAMPLE_PROGRAM = (
 # Clearly artificial parameter list for the simulator. This is NOT the DIALOG 11
 # parameter format (which is not verified) - it only exercises the data path.
 def _sample_group(number: int, name: bytes, lines: list[bytes]) -> bytes:
-    # Structure as observed on a real DIALOG 11 (group, "?", checksum line). The
-    # checksums are placeholders: the real algorithm is unknown.
-    return b"%%MPG%02d (%s)\r\n" % (number, name) + b"".join(lines) + b"?\r\nC%03d\r\n" % number
+    # Structure as observed on a real DIALOG 11 (group, "?", checksum line). Checksum as
+    # confirmed on a real FP2A output (2026-12-03): 16-bit sum of the characters from "%"
+    # up to "?" without CR, LF and spaces, as 4 hex digits.
+    part = b"%%MPG%02d (%s)\r\n" % (number, name) + b"".join(lines)
+    checksum = sum(b for b in part if b not in b"\r\n ") & 0xFFFF
+    return part + b"?\r\n%04X\r\n" % checksum
 
 
 SAMPLE_PARAMETERS = (

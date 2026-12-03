@@ -574,6 +574,9 @@ pub(crate) mod tests {
         pub(crate) refuse_fetch: bool,
         /// DNC extern with a program memory (name → file); `None` = scripted blocks.
         pub(crate) memory: Option<std::collections::BTreeMap<String, Vec<u8>>>,
+        /// Identification spelling the control accepts (`PTPP`, `PRPP`, `R CL`); others are
+        /// refused with `…F 101` like at the FP2A. `None` = any.
+        pub(crate) ident_ok: Option<fn(&[u8]) -> bool>,
         /// Program being read in (`PRPP` … `T FD`).
         receiving: Option<(String, Vec<u8>)>,
         pub(crate) from_pc: Vec<String>,
@@ -606,6 +609,7 @@ pub(crate) mod tests {
                 data_code: b"R PP".to_vec(),
                 refuse_fetch: false,
                 memory: None,
+                ident_ok: None,
                 receiving: None,
                 from_pc: Vec::new(),
                 open: false,
@@ -641,6 +645,15 @@ pub(crate) mod tests {
         fn process_memory(&mut self, message: &[u8]) -> bool {
             let Some(memory) = self.memory.as_mut() else { return false };
             let name = Self::name_of(message);
+            let job = [b"PTPP".as_slice(), b"PRPP", b"R CL"].into_iter().find(|c| message.starts_with(c));
+            if let (Some(code), Some(ok)) = (job, self.ident_ok) {
+                if !ok(message.get(CODE_LEN..).unwrap_or_default()) {
+                    let mut answer = code.to_vec();
+                    answer.extend_from_slice(b"F 101");
+                    self.pending.push_back(answer);
+                    return true;
+                }
+            }
             if message.starts_with(b"PTPP") {
                 match memory.get(&name) {
                     Some(data) => {

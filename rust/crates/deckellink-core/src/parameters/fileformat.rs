@@ -8,9 +8,11 @@
 //! * group 00 `(KOPF)` holds software versions, machine type, number and date,
 //! * the file ends with EOT (0x04).
 //!
-//! The checksum algorithm is unknown. DeckelLink therefore never computes
-//! checksums; it only checks that each group has one and detects groups whose
-//! content changed while the checksum stayed the same.
+//! Checksum: 16-bit sum of all characters from `%` up to the `?` without CR, LF and
+//! spaces, as 4 hex digits (the same as for programs, [`crate::tooldb::d11_checksum`]);
+//! confirmed with all 23 groups of a real FP2A output (2026-12-03). DeckelLink only checks
+//! received or chosen files with it ([`check_checksums`]) and never recomputes checksums of a
+//! file to be written: a changed group with the old checksum is refused by the control.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::OnceLock;
@@ -370,6 +372,66 @@ pub fn changed_groups(old: &ParameterFileInfo, new: &ParameterFileInfo) -> Vec<G
         .collect()
 }
 
+/// Result of [`check_checksums`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ChecksumCheck {
+    /// Groups with a checksum line.
+    pub checked: usize,
+    /// Groups whose checksum does not match ("MPG05: Datei 1234, berechnet 1235").
+    pub mismatched: Vec<String>,
+}
+
+impl ChecksumCheck {
+    pub fn ok(&self) -> bool {
+        self.checked > 0 && self.mismatched.is_empty()
+    }
+
+    pub fn summary(&self) -> String {
+        if self.checked == 0 {
+            "keine Prüfsummen gefunden".into()
+        } else if self.mismatched.is_empty() {
+            format!("{} von {} Gruppen in Ordnung", self.checked, self.checked)
+        } else {
+            format!("{} von {} Gruppen FALSCH: {}", self.mismatched.len(), self.checked, self.mismatched.join("; "))
+        }
+    }
+}
+
+/// Check the checksum of every group (`%M…` up to `?`, next line = checksum) on the raw
+/// bytes of the file.
+pub fn check_checksums(data: &[u8]) -> ChecksumCheck {
+    let mut check = ChecksumCheck::default();
+    let lines: Vec<&[u8]> = data.split(|b| *b == b'\n').collect();
+    let mut group: Option<(String, Vec<u8>)> = None;
+    let mut iter = lines.iter().peekable();
+    while let Some(raw) = iter.next() {
+        let line = raw.strip_suffix(b"\r").unwrap_or(raw);
+        if line.starts_with(b"%M") {
+            let name: String = decode_ascii(line.get(1..).unwrap_or_default())
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect();
+            group = Some((name, line.to_vec()));
+            continue;
+        }
+        let Some((name, body)) = group.as_mut() else { continue };
+        if line.iter().filter(|b| **b != b' ').eq(b"?".iter()) {
+            let expected = iter.peek().map(|l| decode_ascii(l).trim().to_uppercase()).unwrap_or_default();
+            if is_checksum(&expected) {
+                check.checked += 1;
+                let computed = crate::tooldb::d11_checksum(body);
+                if computed != expected {
+                    check.mismatched.push(format!("{name}: Datei {expected}, berechnet {computed}"));
+                }
+            }
+            group = None;
+            continue;
+        }
+        body.extend_from_slice(line);
+    }
+    check
+}
+
 fn or_dash(value: &str) -> &str {
     if value.is_empty() {
         "-"
@@ -425,6 +487,29 @@ mod tests {
     use super::*;
 
     const SAMPLE: &[u8] = b"%MPG00 (KOPF)\r\nM65001 V1.2\r\nM65034 4711\r\n?\r\nAB12\r\n%MPG01 (ACHSEN)\r\nM01001 5\r\nM01002\r\n?\r\n00ff\r\n\x04";
+
+    #[test]
+    fn checksums_are_checked_per_group() {
+        let group = |name: &str, body: &str| {
+            let part = format!("%{name}\r\n{body}");
+            format!("{part}?\r\n{}\r\n", crate::tooldb::d11_checksum(part.as_bytes()))
+        };
+        let good = format!(
+            "{}{}\x04",
+            group("MPG00 (KOPF)", "M65000 DIALOG 11\r\n"),
+            group("MPG03 (SPINDEL)", "M03001 5\r\nM03002\r\n")
+        );
+        let check = check_checksums(good.as_bytes());
+        assert!(check.ok() && check.checked == 2, "{check:?}");
+        assert_eq!(check.summary(), "2 von 2 Gruppen in Ordnung");
+        let bad = good.replace("M03001 5", "M03001 6");
+        let check = check_checksums(bad.as_bytes());
+        assert_eq!(check.checked, 2);
+        assert!(!check.ok() && check.mismatched[0].starts_with("MPG03"), "{check:?}");
+        assert!(!check_checksums(b"N10 G0\r\n").ok());
+        // first group of the FP2A output (2026-12-03): sum without CR/LF/spaces
+        assert_eq!(crate::tooldb::d11_checksum(b"%MPG00 (KOPF)\r\n"), crate::tooldb::d11_checksum(b"%MPG00(KOPF)"));
+    }
 
     #[test]
     fn parses_structure() {

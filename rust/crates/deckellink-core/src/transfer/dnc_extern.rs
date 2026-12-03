@@ -25,9 +25,14 @@
 //! with `MP` are refused. Deleting always fetches and stores the program first (backup);
 //! without a complete backup nothing is deleted.
 //!
-//! Not verified at the FP2A (assumptions, see docs/VERIFICATION_CHECKLIST.md): the
-//! identification is sent as two spaces + `%` + name, like the CNC sends it in DNC lokal
-//! (`RDPP  %10`); the format of the directory text is unknown and shown unchanged.
+//! Observed at the FP2A (2026-12-03): `PTCD` works, the directory lists one line per
+//! program (`%10   ( -D11-000028- - - )`). `PTPP  %10` (two spaces, as the CNC writes the
+//! identification in DNC lokal) was refused with `PTPPF 101`. The spelling of the
+//! identification in DNC extern is therefore unknown ([`IdentStyle`], see
+//! docs/VERIFICATION_CHECKLIST.md): unless the operator fixed one, reading (`PTPP`, never a
+//! write job) tries the spellings in turn while the control answers `PTPPF`; the first one the
+//! control accepts is used for all further jobs of the session. Write jobs always fetch first
+//! (backup or check), so they never run with an untested spelling, except a plain send.
 
 use crate::clock::{CancelToken, Clock};
 use crate::model::ProtocolSettings;
@@ -126,14 +131,57 @@ pub fn check_name(name: &str, program_only: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// Identification as sent: two spaces, `%`, name (assumption, see module docs).
-pub fn ident(name: &str) -> Vec<u8> {
-    format!("  %{}", name.trim().trim_start_matches('%')).into_bytes()
+/// Spelling of the program identification after the code (unverified, see module docs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum IdentStyle {
+    /// `PTPP%10`: HB3 writes "PTPP +Programm-Identifikation" without spaces.
+    #[default]
+    Plain,
+    /// `PTPP  %10`: like the CNC in DNC lokal (`RDPP  %10`); refused with 101 on 2026-12-03.
+    TwoSpaces,
+    /// `PTPP%10   `: name padded to 6 characters like in the directory.
+    Padded,
+    /// `PTPP10`: number without `%`.
+    Bare,
 }
 
-fn with_code(code: &[u8], name: &str) -> Vec<u8> {
+impl IdentStyle {
+    pub const ALL: [IdentStyle; 4] = [IdentStyle::Plain, IdentStyle::TwoSpaces, IdentStyle::Padded, IdentStyle::Bare];
+
+    /// Identification of `name` in this spelling.
+    pub fn format(self, name: &str) -> Vec<u8> {
+        let name = name.trim().trim_start_matches('%');
+        match self {
+            IdentStyle::Plain => format!("%{name}"),
+            IdentStyle::TwoSpaces => format!("  %{name}"),
+            IdentStyle::Padded => format!("{:<6}", format!("%{name}")),
+            IdentStyle::Bare => name.to_string(),
+        }
+        .into_bytes()
+    }
+
+    /// Example for the operator, e.g. `PTPP%10`.
+    pub fn label(self) -> String {
+        format!("„PTPP{}“", String::from_utf8_lossy(&self.format("10")))
+    }
+}
+
+/// Spelling in use; `confirmed` = accepted by the control or fixed by the operator (no more
+/// trying).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct IdentChoice {
+    pub style: IdentStyle,
+    pub confirmed: bool,
+}
+
+/// Identification in the default spelling.
+pub fn ident(name: &str) -> Vec<u8> {
+    IdentStyle::default().format(name)
+}
+
+fn with_code(code: &[u8], style: IdentStyle, name: &str) -> Vec<u8> {
     let mut t = code.to_vec();
-    t.extend_from_slice(&ident(name));
+    t.extend_from_slice(&style.format(name));
     t
 }
 
@@ -178,6 +226,17 @@ struct Ctx {
     block_s: f64,
     max_text: usize,
     wait: Option<f64>,
+    ident: std::cell::Cell<IdentChoice>,
+}
+
+impl Ctx {
+    fn code(&self, code: &[u8], name: &str) -> Vec<u8> {
+        with_code(code, self.ident.get().style, name)
+    }
+}
+
+fn refused(out: &DncOutput, code: &[u8]) -> bool {
+    matches!(&out.end, DncEnd::Aborted(t) if t.as_bytes().starts_with(code) && t.as_bytes().get(CODE_LEN) == Some(&b'F'))
 }
 
 fn end_text(end: &DncEnd) -> String {
@@ -187,20 +246,49 @@ fn end_text(end: &DncEnd) -> String {
     }
 }
 
+/// `PTPP`+id. While the spelling is not confirmed, a `PTPPF` answer leads to the next
+/// spelling (read only, nothing is changed); the accepted spelling is kept.
 fn fetch(link: &mut Lsv2Link<'_>, c: &Ctx, name: &str, log: StepLog<'_>) -> Result<DncOutput, LinkError> {
-    let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
-    collect_output(link, &with_code(b"PTPP", name), b"R PP", c.wait, c.block_s, log, &mut none)
+    let first = c.ident.get();
+    let styles: Vec<IdentStyle> = if first.confirmed {
+        vec![first.style]
+    } else {
+        std::iter::once(first.style).chain(IdentStyle::ALL.into_iter().filter(|s| *s != first.style)).collect()
+    };
+    let mut last = None;
+    for style in styles {
+        let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
+        let out = collect_output(link, &with_code(b"PTPP", style, name), b"R PP", c.wait, c.block_s, log, &mut none)?;
+        if out.end == DncEnd::Finished {
+            if !first.confirmed {
+                log(format!("Steuerung akzeptiert die Kennung in der Schreibweise {}", style.label()));
+            }
+            c.ident.set(IdentChoice { style, confirmed: true });
+            return Ok(out);
+        }
+        if first.confirmed || !refused(&out, b"PTPP") {
+            return Ok(out);
+        }
+        log(format!("Schreibweise {} abgelehnt – nächste versuchen", style.label()));
+        last = Some(out);
+    }
+    Ok(last.unwrap_or(DncOutput {
+        ident: String::new(),
+        data: Vec::new(),
+        blocks: 0,
+        end: DncEnd::Aborted("keine Schreibweise".into()),
+    }))
 }
 
 fn send(link: &mut Lsv2Link<'_>, c: &Ctx, name: &str, data: &[u8], log: StepLog<'_>) -> Result<DncInput, LinkError> {
     let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
     // serve_input answers a request with PRPP + its identification
-    serve_input(link, &with_code(b"PRPP", name), data, c.max_text, c.wait, c.block_s, log, &mut none)
+    serve_input(link, &c.code(b"PRPP", name), data, c.max_text, c.wait, c.block_s, log, &mut none)
 }
 
 /// `R CL`+id → `M OK` (deleted) or anything else (not deleted, text returned).
 fn remove(link: &mut Lsv2Link<'_>, c: &Ctx, name: &str, log: StepLog<'_>) -> Result<DncEnd, LinkError> {
-    let request = with_code(b"R CL", name);
+    let request = c.code(b"R CL", name);
     log(format!("PC → CNC: {}", String::from_utf8_lossy(&request)));
     send_message(link, &request, c.block_s)?;
     let Some(answer) = receive_message(link, Some(RESPONSE_S), c.block_s)? else {
@@ -377,7 +465,8 @@ fn replace_tools(
 
 /// Run one job in DNC extern. `store` stores backups (before delete, rename, copy and
 /// replacing the tool table) and returns the file written; an error there stops the job
-/// before anything is changed.
+/// before anything is changed. `ident` is the spelling of the identification; it is updated
+/// when the control accepted one (keep it for the next job).
 #[allow(clippy::too_many_arguments)]
 pub fn run_extern(
     transport: &mut dyn Transport,
@@ -388,6 +477,7 @@ pub fn run_extern(
     events: &mut dyn EventSink,
     log: StepLog<'_>,
     store: BackupStore<'_>,
+    ident: &mut IdentChoice,
 ) -> Result<ExternReport, LinkError> {
     let refuse = |reason: String| protocol_error(ErrorKind::Configuration, reason, "DNC extern");
     match job {
@@ -409,18 +499,30 @@ pub fn run_extern(
         block_s: ms(protocol.ack_timeout_ms).max(3.0),
         max_text: usize::try_from(protocol.max_telegram_length).unwrap_or(usize::MAX),
         wait: Some(120.0),
+        ident: std::cell::Cell::new(*ident),
     };
     let mut link = Lsv2Link::new(transport, protocol, clock, token.clone(), events);
-    let link = &mut link;
+    let result = run_job(&mut link, &c, job, log, store);
+    *ident = c.ident.get();
+    result
+}
+
+fn run_job(
+    link: &mut Lsv2Link<'_>,
+    c: &Ctx,
+    job: &ExternJob,
+    log: StepLog<'_>,
+    store: BackupStore<'_>,
+) -> Result<ExternReport, LinkError> {
     match job {
         ExternJob::Directory | ExternJob::Structure(_) | ExternJob::Fetch(_) => {
             let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
             let out = match job {
                 ExternJob::Directory => collect_output(link, b"PTCD", b"R *", c.wait, c.block_s, log, &mut none)?,
                 ExternJob::Structure(n) => {
-                    collect_output(link, &with_code(b"PTPD", n), b"R PD", c.wait, c.block_s, log, &mut none)?
+                    collect_output(link, &c.code(b"PTPD", n), b"R PD", c.wait, c.block_s, log, &mut none)?
                 }
-                ExternJob::Fetch(n) => fetch(link, &c, n, log)?,
+                ExternJob::Fetch(n) => fetch(link, c, n, log)?,
                 _ => return Ok(ExternReport::fail("interner Fehler")),
             };
             let ok = out.end == DncEnd::Finished;
@@ -432,7 +534,7 @@ pub fn run_extern(
             Ok(ExternReport { ok, text, data: Some(out), backup_file: None })
         }
         ExternJob::Send { name, data } => {
-            let sent = send(link, &c, name, data, log)?;
+            let sent = send(link, c, name, data, log)?;
             Ok(if sent.end == DncEnd::Finished {
                 ExternReport::ok(format!("%{name} gesendet ({} Bytes).", sent.bytes_sent))
             } else {
@@ -440,18 +542,18 @@ pub fn run_extern(
             })
         }
         ExternJob::Delete(n) => {
-            let (_, file) = match backup(link, &c, n, log, store)? {
+            let (_, file) = match backup(link, c, n, log, store)? {
                 Ok(v) => v,
                 Err(report) => return Ok(report),
             };
-            Ok(match remove(link, &c, n, log)? {
+            Ok(match remove(link, c, n, log)? {
                 DncEnd::Finished => ExternReport::ok(format!("%{n} gelöscht.")).with_backup(&file),
                 end => ExternReport::fail(format!("%{n} nicht gelöscht ({}).", end_text(&end))).with_backup(&file),
             })
         }
-        ExternJob::Copy { from, to } => copy(link, &c, from, to, log, store),
-        ExternJob::Rename { from, to } => rename(link, &c, from, to, log, store),
-        ExternJob::ReplaceTools { data } => replace_tools(link, &c, data, log, store),
+        ExternJob::Copy { from, to } => copy(link, c, from, to, log, store),
+        ExternJob::Rename { from, to } => rename(link, c, from, to, log, store),
+        ExternJob::ReplaceTools { data } => replace_tools(link, c, data, log, store),
     }
 }
 
@@ -492,6 +594,7 @@ mod tests {
             &mut NoEvents,
             &mut |s| steps.push(s),
             &mut store,
+            &mut IdentChoice::default(),
         )
         .unwrap();
         assert!(!steps.is_empty());
@@ -561,6 +664,7 @@ mod tests {
             &mut NoEvents,
             &mut |_| {},
             &mut store,
+            &mut IdentChoice::default(),
         )
         .unwrap();
         assert!(!r.ok && memory(&c) == vec!["10"], "{r:?}");
@@ -583,13 +687,65 @@ mod tests {
     }
 
     #[test]
+    fn identification_spelling_is_found_by_reading_only() {
+        // a control that accepts only `%10   ` (padded) and refuses anything else with 101
+        let mut c = machine(&[("10", program("10"))]);
+        c.ident_ok = Some(|id: &[u8]| id.len() == 6 && id.starts_with(b"%"));
+        let clock = FakeClock::default();
+        let mut ident = IdentChoice::default();
+        let mut steps = Vec::new();
+        let go = |c: &mut DncCnc, job: ExternJob, ident: &mut IdentChoice, steps: &mut Vec<String>| {
+            run_extern(
+                c,
+                &protocol(),
+                &job,
+                &clock,
+                &CancelToken::new(),
+                &mut NoEvents,
+                &mut |s| steps.push(s),
+                &mut |n, _| Ok(format!("vor_{n}.nc")),
+                ident,
+            )
+            .unwrap()
+        };
+        let r = go(&mut c, ExternJob::Fetch("10".into()), &mut ident, &mut steps);
+        assert!(r.ok, "{r:?}");
+        assert_eq!(ident, IdentChoice { style: IdentStyle::Padded, confirmed: true });
+        let tried: Vec<&String> = c.from_pc.iter().filter(|m| m.starts_with("PTPP")).collect();
+        assert_eq!(tried, vec!["PTPP%10", "PTPP  %10", "PTPP%10   "]);
+        assert!(steps.iter().any(|s| s.contains("akzeptiert")));
+        // later jobs use the accepted spelling directly, also for writing
+        let r = go(&mut c, ExternJob::Copy { from: "10".into(), to: "20".into() }, &mut ident, &mut steps);
+        assert!(r.ok, "{r:?}");
+        assert!(c.from_pc.iter().any(|m| m == "PRPP%20   "));
+        // a program that is missing: no more trying once confirmed
+        let before = c.from_pc.len();
+        let r = go(&mut c, ExternJob::Fetch("77".into()), &mut ident, &mut steps);
+        assert!(!r.ok && r.text.contains("PTPPF"), "{r:?}");
+        assert_eq!(c.from_pc.len(), before + 1);
+        // no spelling accepted: every one tried once, then the refusal is reported
+        let mut c = machine(&[("10", program("10"))]);
+        c.ident_ok = Some(|_: &[u8]| false);
+        let mut ident = IdentChoice::default();
+        let r = go(&mut c, ExternJob::Delete("10".into()), &mut ident, &mut steps);
+        assert!(!r.ok && r.text.contains("nichts geändert"), "{r:?}");
+        assert_eq!(c.from_pc.iter().filter(|m| m.starts_with("PTPP")).count(), IdentStyle::ALL.len());
+        assert!(!c.from_pc.iter().any(|m| m.starts_with("R CL")));
+        assert!(!ident.confirmed);
+    }
+
+    #[test]
     fn names_are_checked() {
         assert!(check_name("10", true).is_ok());
         assert!(check_name("TT", false).is_ok());
         assert!(check_name("TT", true).is_err());
         assert!(check_name("MPG", false).unwrap_err().contains("Maschinenparameter"));
         assert!(check_name("1 0", false).is_err());
-        assert_eq!(ident("%10"), b"  %10");
+        assert_eq!(ident("%10"), b"%10");
+        assert_eq!(IdentStyle::TwoSpaces.format("10"), b"  %10");
+        assert_eq!(IdentStyle::Padded.format("%10"), b"%10   ");
+        assert_eq!(IdentStyle::Bare.format("%10"), b"10");
+        assert_eq!(IdentStyle::Padded.label(), "„PTPP%10   “");
         assert!(same_content(b"\r\n%10\r\n?\r\n\x04", b"%10\r\n?\r\n"));
         let mut c = machine(&[("10", program("10"))]);
         let clock = FakeClock::default();
@@ -603,6 +759,7 @@ mod tests {
             &mut NoEvents,
             &mut |_| {},
             &mut |_, _| Ok(String::new()),
+            &mut IdentChoice::default(),
         );
         assert!(err.is_err(), "the tool table is only replaced, never deleted alone");
     }

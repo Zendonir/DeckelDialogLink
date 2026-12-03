@@ -9,6 +9,7 @@ use deckellink_core::clock::{Clock, SystemClock};
 use deckellink_core::error::UserFacingError;
 use deckellink_core::model::Profile;
 use deckellink_core::parameters::archive::{ParameterArchive, StoredParameterSet};
+use deckellink_core::parameters::fileformat::check_checksums;
 use deckellink_core::parameters::transfer::{read_parameters, write_parameters};
 use deckellink_core::parameters::{
     diff_parameters, evaluate_parameter_write_gate, parameter_profile, GateInput, ParameterBackupInfo,
@@ -1087,7 +1088,12 @@ impl DeckelApp {
         };
         match (stored, program) {
             (Some(stored), Some(program)) => {
-                let complete = stored.complete();
+                let checksums = check_checksums(&program.normalized);
+                if !checksums.mismatched.is_empty() {
+                    self.log.error(format!("Parameter: Prüfsummen {}", checksums.summary()));
+                }
+                // a group with a wrong checksum was damaged on the line: not a usable backup
+                let complete = stored.complete() && checksums.mismatched.is_empty();
                 let name = file_name(&stored.path);
                 self.param.status = Some((
                     if complete { StatusKind::Ready } else { StatusKind::Warning },

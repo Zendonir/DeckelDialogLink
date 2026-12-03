@@ -4,6 +4,7 @@
 use egui::{RichText, ScrollArea, Ui};
 
 use deckellink_core::appdata::d11_label;
+use deckellink_core::transfer::dnc_extern::{IdentChoice, IdentStyle};
 
 use crate::app::{Action, DeckelApp};
 use crate::extern_app::{ExternAction, ExternDialog};
@@ -68,6 +69,7 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
         });
     }
     egui::CollapsingHeader::new("Details für die Fehlersuche").id_salt("ext-debug").show(ui, |ui| {
+        ident_choice(app, ui);
         ui.label(RichText::new("Schritte des letzten Auftrags:").color(DIM));
         for step in &app.ext.steps {
             ui.label(RichText::new(step).monospace().color(DIM));
@@ -77,6 +79,38 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
             ui.label(RichText::new(app.ext.raw_directory.clone()).monospace().color(CYAN));
         }
     });
+}
+
+/// Spelling of the program identification (unverified): automatic search when reading, or
+/// fixed by the operator.
+fn ident_choice(app: &mut DeckelApp, ui: &mut Ui) {
+    let current = app.ext.ident;
+    let text = if current.confirmed {
+        current.style.label()
+    } else {
+        format!("automatisch (zuerst {})", current.style.label())
+    };
+    ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new("Schreibweise der Programmkennung:").color(DIM));
+        egui::ComboBox::from_id_salt("ext-ident").selected_text(text).show_ui(ui, |ui| {
+            if ui.selectable_label(!current.confirmed, "automatisch suchen (beim Holen)").clicked() {
+                app.ext.ident = IdentChoice::default();
+            }
+            for style in IdentStyle::ALL {
+                let chosen = current.confirmed && current.style == style;
+                if ui.selectable_label(chosen, style.label()).clicked() {
+                    app.ext.ident = IdentChoice { style, confirmed: true };
+                }
+            }
+        });
+    });
+    ui.label(
+        RichText::new(
+            "Noch nicht an der FP2A geprüft. „Automatisch“ probiert beim Holen alle Schreibweisen, \
+             bis die Steuerung eine annimmt (nur Lesen, nichts wird verändert).",
+        )
+        .color(DIM),
+    );
 }
 
 fn cnc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {

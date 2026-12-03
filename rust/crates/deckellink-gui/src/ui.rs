@@ -10,6 +10,7 @@ use deckellink_core::appdata::ConnectionKind;
 use deckellink_core::error::UserFacingError;
 use deckellink_core::model::VerificationStatus;
 use deckellink_core::nc::{Finding, Severity};
+use deckellink_core::parameters::fileformat::check_checksums;
 use deckellink_core::parameters::{ParameterDiff, PARAMETER_WRITE_NOTICE, WRITE_CONFIRMATION_PHRASE};
 use deckellink_core::profile::safety_warnings;
 use deckellink_core::transfer::{Direction, SendState};
@@ -1022,6 +1023,7 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
                         ("SHA-256", backup.sha256().get(..16).unwrap_or_default().to_string()),
                         ("Ausgelesen", backup.read_at.format("%H:%M:%S").to_string()),
                         ("Struktur", backup.structure().map(|s| s.summary()).unwrap_or_default()),
+                        ("Prüfsummen", check_checksums(&backup.data).summary()),
                     ],
                 ),
                 None => {
@@ -1042,6 +1044,7 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
                         ("Größe", format_bytes(candidate.data.len())),
                         ("SHA-256", candidate.analysis.sha256.get(..16).unwrap_or_default().to_string()),
                         ("Struktur", candidate.structure().map(|s| s.summary()).unwrap_or_default()),
+                        ("Prüfsummen", check_checksums(&candidate.data).summary()),
                     ],
                 );
                 findings_list(ui, &candidate.analysis.findings);

@@ -13,7 +13,7 @@ Erste Punkte wurden am 2026-12-03 an einer FP2A abgelesen bzw. beim Auslesen beo
 | 7 | DTR/DSR-Verhalten | DTR initial aus, DSR nicht erforderlich | `serial.initial_dtr`, `require_dsr_before_send` | offen |
 | 8 | Genaue Steckerart an der Maschine | unbekannt | – | offen |
 | 9 | Kabelbelegung | unbekannt – keine Belegung vorgegeben | – | offen |
-| 10 | Programmkopf (Zeichen vor dem Programm, z. B. `%`, Leader, Nullbytes) | keiner; Nullbytes werden entfernt | `transfer.program_start`, `strip_null_bytes` | **beobachtet 2026-12-03 (Ausgabe):** jede Datei beginnt mit `%Name`, endet mit `?` und 4-stelliger Prüfsumme; Algorithmus unbekannt. Beim Einlesen offen |
+| 10 | Programmkopf (Zeichen vor dem Programm, z. B. `%`, Leader, Nullbytes) | keiner; Nullbytes werden entfernt | `transfer.program_start`, `strip_null_bytes` | **beobachtet 2026-12-03 (Ausgabe):** jede Datei beginnt mit `%Name`, endet mit `?` und 4-stelliger Prüfsumme (Verfahren bestätigt, siehe DIALOG11.md). Beim Einlesen offen |
 | 11 | Verwendung von M82 | nicht verwendet (Startsequenz leer) | `transfer.program_start` | offen |
 | 12 | Programmende | `M30,M2` (laut PLC-Programm einer FP2A) | `transfer.program_end`, `receive.end_sequence` | teilweise (Quelle PLC) |
 | 13 | Notwendige Zeichen nach M30 (CRLF? weitere?) | CRLF, danach `EOT` CRLF am Dateiende (in Parameterausgabe beobachtet); Nachlaufzeit 500 ms | `transfer.line_ending`, `transfer.send_eot_trailer`, `receive.end_on_eot`, `receive.end_grace_ms` | teilweise (EOT bei Parametern beobachtet, bei NC-Programmen offen) |
@@ -43,8 +43,8 @@ Erste Punkte wurden am 2026-12-03 an einer FP2A abgelesen bzw. beim Auslesen beo
 | 37 | Schutz der Parametereingabe (Schlüsselschalter, Schlüsselzahl, Betriebsart) | muss an der CNC freigegeben werden | – | offen |
 | 38 | Akzeptiert die Steuerung eine vollständige Parameterdatei oder nur Teilmengen? | vollständige Datei | – | offen |
 | 39 | Verhalten der Steuerung bei fehlerhafter oder abgebrochener Parametereingabe | unbekannt | – | offen |
-| 40 | DNC extern: Kennung beim Holen/Senden/Löschen (`PTPP  %10`, zwei Leerzeichen wie bei DNC lokal) | zwei Leerzeichen + `%` + Name | fest im Code (`dnc_extern::ident`) | offen |
-| 41 | DNC extern: Format des Inhaltsverzeichnisses (`R CD`) und der Programmstruktur (`R PD`) | unbekannt, Text wird unverändert angezeigt, `%`-Namen werden herausgesucht | – | offen |
+| 40 | DNC extern: Schreibweise der Kennung beim Holen/Senden/Löschen | beim Holen automatisch gesucht: `PTPP%10`, `PTPP  %10`, `PTPP%10   `, `PTPP10` (nur Lesen); die angenommene gilt für die Sitzung | CNC-Dateien → Details für die Fehlersuche (`dnc_extern::IdentStyle`) | **beobachtet 2026-12-03:** `PTPP  %10` (wie bei DNC lokal) → `PTPPF 101`. Richtige Schreibweise offen |
+| 41 | DNC extern: Format des Inhaltsverzeichnisses (`R CD`) und der Programmstruktur (`R PD`) | Text wird unverändert angezeigt, `%`-Namen werden herausgesucht | – | **beobachtet 2026-12-03:** `PTCD` → `M RT`, ein `R CD`-Block `%10   ( -D11-000028- - - )` + CRLF CRLF, dann `T FD` (eine Zeile je Programm). Programmstruktur `R PD` offen |
 | 42 | DNC extern: Antwort auf Löschen (`M OK` / `R CLF`) | laut Handbuch | – | offen |
 | 43 | Programmnummer beim Einlesen an Anforderung anpassen (`%10` → `%99`, Prüfsummen neu) | Kopfzeilen + Prüfsummen geändert, Original unverändert | – | offen |
 | 44 | DNC extern: Kontrolle durch Zurücklesen – Vergleich ohne führende/folgende Zeilenenden und ohne Endezeichen 0x04 | gleich = identisch | `dnc_extern::core_content` | offen |
@@ -52,7 +52,7 @@ Erste Punkte wurden am 2026-12-03 an einer FP2A abgelesen bzw. beim Auslesen beo
 | 46 | Werkzeugtabelle `%TT`: Bedeutung von `I/M:M` und `S0`; nimmt die Steuerung eine geänderte Tabelle an? | Felder bleiben unverändert, nur R, L, Name | `toolsync::merged_file` | offen |
 | 40 | Gleiche Schnittstellenparameter/Protokoll wie für NC-Programme? | ja (gleiches Profil) | `serial.*`, `protocol.*` | offen |
 | 44 | Format der Werkzeugdatei der DIALOG 11 (Ein-/Ausgabe über Daten-Transfer) | unbekannt – nur unverändertes Zurücksenden empfangener Dateien bzw. Vorlage (unverifiziert) | Vorlage in der Werkzeugverwaltung | offen |
-| 42 | Prüfsummenverfahren der Parametergruppen | unbekannt – wird nie berechnet; geänderte Gruppe mit alter Prüfsumme wird nicht geschrieben | – | offen |
+| 42 | Prüfsummenverfahren der Parametergruppen | wie bei Programmen (Summe ohne CR/LF/Leerzeichen); DeckelLink prüft damit ausgelesene und gewählte Dateien, berechnet aber nie neue Prüfsummen für das Schreiben | `fileformat::check_checksums` | **bestätigt 2026-12-03** an allen 23 Gruppen einer Ausgabe über Gerät 5 (4800 Baud); ob die Steuerung eine geänderte Gruppe mit neuer Prüfsumme annimmt, ist offen |
 | 43 | Lehnt die Steuerung Parameterdateien eines anderen Softwarestands ab bzw. ist das gefährlich? | Schreiben nur bei gleichem Softwarestand und gleicher Maschinennummer wie die Sicherung | – | offen |
 | 41 | Betrieb über RS-232/Ethernet-Adapter: Modell, Modus (TCP-Server/RFC 2217), Adapter-Einstellungen, Handshake im Adapter | nur gegen lokalen TCP-Testserver geprüft | Einstellungen → Verbindungsart | offen |
 

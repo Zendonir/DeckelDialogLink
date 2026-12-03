@@ -66,7 +66,7 @@ def test_read_write_and_verify_cycle(qtbot: QtBot, make_window: WindowFactory, p
 
     edited = tmp_path / "EDIT.par"
     edited.write_bytes(
-        SAMPLE_PARAMETERS.replace(b"M01003 111\r\n", b"M01003 112\r\n").replace(b"?\r\nC001\r\n", b"?\r\nC0FF\r\n")
+        SAMPLE_PARAMETERS.replace(b"M01003 111\r\n", b"M01003 112\r\n").replace(b"?\r\n29D4\r\n", b"?\r\n29FF\r\n")
     )
     window.select_parameter_file(edited)
     assert "2 geänderte" in page.diff_summary.text()

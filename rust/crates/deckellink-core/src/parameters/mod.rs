@@ -50,7 +50,9 @@ Schreiben erneut aus und vergleichen Sie sie, bevor die Maschine verfährt.";
 /// the data path. Structure as observed on a real DIALOG 11; the checksums are placeholders.
 pub fn sample_parameters() -> Vec<u8> {
     fn group(number: u32, name: &str, lines: &[String]) -> String {
-        format!("%MPG{number:02} ({name})\r\n{}?\r\nC{number:03}\r\n", lines.concat())
+        let part = format!("%MPG{number:02} ({name})\r\n{}", lines.concat());
+        let checksum = crate::tooldb::d11_checksum(part.as_bytes());
+        format!("{part}?\r\n{checksum}\r\n")
     }
     let header: Vec<String> =
         ["M65000 SIMULATION", "M65002 SIM     0.000", "M65033 SIMULATOR", "M65034 0000-0000", "M65035 01.01.26"]
@@ -458,7 +460,7 @@ mod tests {
     fn sample_matches_python() {
         let sample = sample_parameters();
         assert_eq!(sample.len(), 655);
-        assert_eq!(sha256_hex(&sample), "ce4d1feb27245c6b54322bfc2299f98aa175d494daf6059a3c92cbf13c8d00e9");
+        assert_eq!(sha256_hex(&sample), "67c45fc29f3b0a43e513c9b9911dec810ea572e592e2e306e7680c2f0d686878");
         let info = parse_parameter_file(&sample).unwrap();
         assert_eq!(info.groups.len(), 3);
         assert_eq!(info.machine_number(), "0000-0000");

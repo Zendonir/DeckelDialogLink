@@ -45,7 +45,7 @@ def edited(old: bytes, new: bytes, *, checksum: bool = True, data: bytes = SAMPL
     """Change a parameter line of group 01 and (by default) its checksum, like the CNC would."""
     assert old in data
     result = data.replace(old, new)
-    return result.replace(b"?\r\nC001\r\n", b"?\r\nC0FF\r\n") if checksum else result
+    return result.replace(b"?\r\n29D4\r\n", b"?\r\n29FF\r\n") if checksum else result
 
 
 def writable(profile: Profile) -> Profile:

@@ -2,6 +2,18 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.10.0-alpha.10] – 2026-12-03
+
+### Beobachtet an der FP2A (0.10.0-alpha.9)
+- **DNC extern, Inhaltsverzeichnis funktioniert:** `PTCD` → `M RT` → ein Block `R CD` mit `%10   ( -D11-000028- - - )`, dann `T FD`.
+- **DNC extern, Holen abgelehnt:** `PTPP  %10` → `PTPPF 101`. Weil die Sicherung nicht geholt werden konnte, haben Umbenennen und Löschen wie vorgesehen nichts verändert.
+- **Maschinenparameter über Gerät 5 (4800 Baud) vollständig:** 11 786 Bytes, 23 Gruppen, EOT am Ende. Alle 23 Gruppen-Prüfsummen stimmen mit dem Verfahren der Programme überein.
+
+### Korrigiert/Neu (Rust)
+- **DNC extern, Schreibweise der Kennung:** Beim Holen probiert DeckelLink nacheinander `PTPP%10`, `PTPP  %10`, `PTPP%10   ` und `PTPP10`, solange die Steuerung mit `PTPPF` ablehnt. Das ist nur Lesen, es wird nichts verändert. Die angenommene Schreibweise wird protokolliert und für alle weiteren Aufträge der Sitzung verwendet (Senden, Löschen, Kopieren, Umbenennen). Sie lässt sich unter „Details für die Fehlersuche“ auch fest wählen.
+- **Prüfsummen der Maschinenparameter:** Beim Auslesen und beim Wählen einer Parameterdatei prüft DeckelLink jede Gruppe („23 von 23 Gruppen in Ordnung“). Eine ausgelesene Datei mit falscher Prüfsumme gilt als beschädigt und nicht als gültige Sicherung. DeckelLink berechnet für das Schreiben weiterhin keine Prüfsummen.
+- Die Beispielparameter der eingebauten Test-CNC haben jetzt richtige Prüfsummen (Python und Rust).
+
 ## [Rust 0.10.0-alpha.9] – 2026-12-03
 
 ### Neu (Rust)

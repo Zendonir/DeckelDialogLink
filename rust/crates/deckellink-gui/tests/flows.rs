@@ -190,8 +190,14 @@ fn parameter_write_needs_every_lock() {
     let profile_file = h.root.join("import.json");
     std::fs::create_dir_all(&h.root).unwrap();
     std::fs::write(&profile_file, profile_to_json(&profile).to_string()).unwrap();
+    // one value changed and the checksum of its group corrected (+1 for '7' → '8')
+    let sample = String::from_utf8(sample_parameters()).unwrap();
+    let info = deckellink_core::parameters::fileformat::parse_parameter_file(sample.as_bytes()).unwrap();
+    let old = info.groups[1].checksum.clone().unwrap();
+    let new = format!("{:04X}", u16::from_str_radix(&old, 16).unwrap() + 1);
     let edited =
-        String::from_utf8(sample_parameters()).unwrap().replace("M01001 37", "M01001 38").replace("C001", "C0F1");
+        sample.replace("M01001 37", "M01001 38").replace(&format!("?\r\n{old}\r\n"), &format!("?\r\n{new}\r\n"));
+    assert!(deckellink_core::parameters::fileformat::check_checksums(edited.as_bytes()).ok());
     let candidate_file = h.root.join("NEU.par");
     std::fs::write(&candidate_file, edited).unwrap();
 

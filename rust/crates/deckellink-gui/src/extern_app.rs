@@ -15,7 +15,7 @@ use deckellink_core::clock::{Clock, SystemClock};
 use deckellink_core::error::UserFacingError;
 use deckellink_core::transfer::dnc::{DncEnd, DncOutput};
 use deckellink_core::transfer::dnc_extern::{
-    check_name, directory_names, run_extern, ExternJob, ExternReport, TOOL_TABLE,
+    check_name, directory_names, run_extern, ExternJob, ExternReport, IdentChoice, TOOL_TABLE,
 };
 use deckellink_core::transfer::lsv2::LinkError;
 use deckellink_core::transport::describe;
@@ -92,6 +92,8 @@ pub struct ExternState {
     pub status: Option<(bool, String)>,
     /// `%TT` of the control and comparison rows (tools page).
     pub tools: Option<(Vec<u8>, Vec<deckellink_core::toolsync::SyncRow>)>,
+    /// Spelling of the program identification (found by reading or chosen by the operator).
+    pub ident: IdentChoice,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -134,6 +136,8 @@ pub struct ExternOutcome {
     pub steps: Vec<String>,
     /// Directory/structure: raw data and steps stored for the analysis of the format.
     pub dump: Option<Result<PathBuf, String>>,
+    /// Spelling of the identification after the job.
+    pub ident: IdentChoice,
 }
 
 /// Store everything a directory or structure job brought (raw bytes, readable text, hex,
@@ -386,6 +390,7 @@ impl DeckelApp {
         let mut transport = self.transport(&profile, Purpose::Receive);
         let paths: AppPaths = self.paths.clone();
         let target = self.pc_dir();
+        let mut ident = self.ext.ident;
         self.ext.status = Some((true, format!("{} …", job.label())));
         if job.writes() {
             self.log.info(format!("DNC extern: {} (bestätigt)", job.label()));
@@ -409,6 +414,7 @@ impl DeckelApp {
                 sink,
                 &mut |s: String| steps.push(s),
                 &mut store_backup,
+                &mut ident,
             );
             let mut directory = None;
             if job.writes() && result.is_ok() {
@@ -422,6 +428,7 @@ impl DeckelApp {
                     sink,
                     &mut |s: String| steps.push(s),
                     &mut none,
+                    &mut ident,
                 );
                 directory = dir.ok().and_then(|r| r.data);
             }
@@ -440,7 +447,7 @@ impl DeckelApp {
                 LinkError::Cancelled => UserFacingError::new("Abgebrochen."),
                 LinkError::Failed(e) => describe(&e, "DNC extern", &profile.id),
             });
-            Outcome::Extern(Box::new(ExternOutcome { job, purpose, result, stored, directory, steps, dump }))
+            Outcome::Extern(Box::new(ExternOutcome { job, purpose, result, stored, directory, steps, dump, ident }))
         });
     }
 
@@ -461,6 +468,10 @@ impl DeckelApp {
             self.log.info(format!("DNC extern: {step}"));
         }
         self.ext.steps = outcome.steps.clone();
+        if outcome.ident != self.ext.ident {
+            self.log.info(format!("DNC extern: Kennung wird ab jetzt so gesendet: {}", outcome.ident.style.label()));
+        }
+        self.ext.ident = outcome.ident;
         let dump_note = match &outcome.dump {
             Some(Ok(path)) => {
                 self.log.info(format!("DNC extern: Rohdaten gespeichert: {}", path.display()));
