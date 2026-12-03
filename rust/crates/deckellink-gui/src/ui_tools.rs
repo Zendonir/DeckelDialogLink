@@ -175,8 +175,8 @@ fn tool_template(app: &mut DeckelApp, ui: &mut Ui) {
         message(ui, Tone::Warn, "Format der DIALOG 11 nur teilweise bekannt", |ui| {
             ui.label(format!(
                 "An der FP2A beobachtet (03.12.2026): %TT, dann je Werkzeug 'TT1 I/M:M R4 L160 S0 (3D Taster)', am Ende \
-                 '?' und eine Prüfsumme, deren Berechnung unbekannt ist – erzeugte Dateien haben deshalb keine \
-                 Prüfsumme. Eine an der Steuerung ausgegebene Werkzeugdatei kann unverändert zurückgesendet werden. \
+                 '?' und eine Prüfsumme (Summe aller Zeichen ohne Leerzeichen/Zeilenende, an 26 Dateien bestätigt) – \
+                 beides ergänzt DeckelLink beim Erzeugen. Eine an der Steuerung ausgegebene Werkzeugdatei kann unverändert zurückgesendet werden. \
                  Die Vorlage wird zum Erzeugen und zum Einlesen (gemessene Längen) verwendet. Platzhalter: {}",
                 PLACEHOLDERS.join(" ")
             ));

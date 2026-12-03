@@ -1,5 +1,6 @@
 //! Sending and receiving (plain protocol). LSV2 follows in a later stage of the Rust port.
 
+pub mod dnc;
 pub mod lsv2;
 pub mod lsv2_transfer;
 pub mod receiver;

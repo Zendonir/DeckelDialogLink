@@ -28,15 +28,15 @@ Erste Punkte wurden am 2026-12-03 an einer FP2A abgelesen bzw. beim Auslesen beo
 | 22 | Kommentarzeichen der Steuerung | `(` … `)` | `transfer.comment_open/close` | offen |
 | 23 | Unterstützt die DIALOG 11 LSV2 / DIN 66019 überhaupt, und in welchen Betriebsarten? | ja (Annahme, Profil C) | `protocol.mode` | teilweise: KONFIG I/O zeigt Protokoll LSV2 für Gerät 6; Betrieb offen |
 | 24 | Schnittstellenparameter im LSV2-Betrieb | 9600 7E1, kein Handshake | `serial.*` (Profil C) | teilweise: 9600 7E1 1 Stoppbit, Protokoll LSV2 für Gerät 6 DNC abgelesen 2026-12-03; Handshake offen |
-| 25 | Wer baut die Verbindung auf (ENQ vom PC oder Anforderung der CNC)? | PC sendet ENQ, alle 2 s, max. 120 s | `protocol.enq_interval_ms`, `link_timeout_ms` | offen |
-| 26 | Rahmung: transparent (`DLE STX/DLE ETX`) oder einfach (`STX/ETX`) | transparent | `protocol.transparent` | offen |
-| 27 | Bildung des BCC | XOR über Text + ETX | `protocol.bcc_mode` | offen |
+| 25 | Wer baut die Verbindung auf (ENQ vom PC oder Anforderung der CNC)? | PC sendet ENQ, alle 2 s, max. 120 s | `protocol.enq_interval_ms`, `link_timeout_ms` | **beobachtet 2026-12-03:** DNC lokal / Auslesen über Gerät 6 – die CNC beginnt mit `ENQ` (alle ca. 3,1 s, 4 Versuche, dann `EOT` + 8103); DNC extern – die CNC sendet nichts |
+| 26 | Rahmung: transparent (`DLE STX/DLE ETX`) oder einfach (`STX/ETX`) | transparent | `protocol.transparent` | **bestätigt 2026-12-03:** transparent `DLE STX … DLE ETX` |
+| 27 | Bildung des BCC | XOR über Text + ETX | `protocol.bcc_mode` | **bestätigt 2026-12-03:** XOR über Text + ETX (Telegramm `RDPP  %10`, BCC `0x31`) |
 | 28 | Quittungsfolge (DLE 0/DLE 1), Verhalten bei NAK, WACK, RVI | wie DIN 66019 Basisverfahren | – | offen |
-| 29 | Inhalt eines Telegramms (eine Zeile? mit CRLF? maximale Länge?) | 1 Zeile inkl. CRLF, max. 256 Zeichen | `protocol.lines_per_telegram`, `include_line_ending`, `max_telegram_length` | offen |
+| 29 | Inhalt eines Telegramms (eine Zeile? mit CRLF? maximale Länge?) | 1 Zeile inkl. CRLF, max. 256 Zeichen | `protocol.lines_per_telegram`, `include_line_ending`, `max_telegram_length` | teilweise: Telegramm `RDPP  %10` (DNC-Protokoll laut HB3), je Telegramm ein eigener Austausch `ENQ` … `EOT` |
 | 30 | Programmkopf / Start- und Endtelegramme im LSV2-Betrieb | keine | `protocol.start_telegrams`, `end_telegrams` | offen |
 | 31 | Maximale Zeit zwischen zwei Satzanforderungen im Nachladebetrieb | 10 min | `protocol.drip_feed_ack_timeout_ms` | offen |
 | 32 | Verhalten der CNC bei Abbruch (EOT vom PC, EOT von der CNC) und bei Unterbrechung der Datenzufuhr | PC sendet EOT bei Abbruch | `protocol.send_eot_on_cancel` | offen |
-| 33 | Programmausgabe der CNC per LSV2 (Empfang) | ENQ von der CNC, Ende mit EOT | – | offen |
+| 33 | Programmausgabe der CNC per LSV2 (Empfang) | ENQ von der CNC, Ende mit EOT | – | teilweise: beginnt mit DNC-Telegramm `RDPP`+Kennung; Antwort `PTPP` nötig (Ablauf HB3, ab 0.10.0-alpha.4 als Debug-Test) |
 | 34 | Kann die DIALOG 11 Maschinenparameter über V.24 ausgeben bzw. einlesen? Bedienfolge an der Steuerung | angenommen: ja, vom Bediener ausgelöst | – | **Ausgabe beobachtet 2026-12-03:** vollständig empfangen (23 Gruppen `%MPGnn`, Ende EOT); Einlesen offen |
 | 35 | Format der Parameterdatei (Kopf, Kennung, Zeilenaufbau, Ende) | `%MPGnn`/`%MDGnn (NAME)`, `Mnnnnn Wert`, `?` + 4-Hex-Prüfsumme, `EOT` – aus echter Ausgabe abgeleitet | `parameters.identification_pattern` | teilweise (Datei beobachtet, Einlesen offen) |
 | 36 | Ende der Parameterausgabe | `EOT`, ersatzweise Inaktivität 5 s | `receive.end_on_eot`, `parameters.inactivity_timeout_ms` | teilweise (EOT in Datei beobachtet) |

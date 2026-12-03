@@ -606,7 +606,8 @@ fn observed_tool_file_layout() {
     let path = h.app.program.as_ref().unwrap().path.clone();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.starts_with("%TT\r\nTT1 I/M:M R4 L160 S0 (3D Taster)"), "{text:?}");
-    assert!(h.app.library_send_notes(&path).iter().any(|n| n.contains("Ohne Prüfsumme")));
+    assert!(text.ends_with("(3D Taster)\r\n?\r\n0819\r\n"), "{text:?}");
+    assert!(h.app.library_send_notes(&path).iter().any(|n| n.contains("Prüfsumme")));
 }
 
 #[test]
@@ -614,7 +615,7 @@ fn debug_recording_with_lsv2_acknowledgements() {
     let mut h = Harness::new("debugtest");
     h.act(Action::Navigate(Page::Terminal));
     // "Auslesen über Gerät 6" answers with LSV2 acknowledgements: needs an LSV2 profile
-    h.act(Action::SelectDebugTest(1));
+    h.act(Action::SelectDebugTest(2));
     h.act(Action::StartCapture);
     assert!(!h.app.busy() && h.app.message.as_ref().is_some_and(|m| m.contains("LSV2-Profil")));
     h.act(Action::SelectProfile("dialog11_lsv2_7e1".into()));

@@ -34,6 +34,9 @@ pub enum DebugMode {
     Listen,
     /// Answer with LSV2 link acknowledgements only (no telegrams, no commands).
     Lsv2Answer,
+    /// "Programm auslesen, DNC lokal" following HB3: answers `RDPP` with `PTPP`, requests
+    /// every block with `T_NB` and stores the `R_PP` data (CNC → PC only).
+    DncOutput,
 }
 
 impl DebugMode {
@@ -41,6 +44,7 @@ impl DebugMode {
         match self {
             DebugMode::Listen => "Nur zuhören (sendet nichts)",
             DebugMode::Lsv2Answer => "LSV2-Quittungen senden (DLE 0 / DLE 1, keine Befehle)",
+            DebugMode::DncOutput => "DNC-Protokoll nach HB3: antwortet PTPP / T_NB, empfängt das Programm (CNC → PC)",
         }
     }
 }
@@ -61,12 +65,14 @@ pub struct DebugSetup {
 pub struct DebugFiles {
     pub raw: PathBuf,
     pub timeline: PathBuf,
+    /// Program data received in DNC mode.
+    pub data: PathBuf,
 }
 
 impl DebugFiles {
     /// `<stem>.bin` and `<stem>.log.txt` next to each other.
     pub fn for_raw(raw: &Path) -> Self {
-        Self { raw: raw.to_path_buf(), timeline: raw.with_extension("log.txt") }
+        Self { raw: raw.to_path_buf(), timeline: raw.with_extension("log.txt"), data: raw.with_extension("nc") }
     }
 }
 
@@ -85,6 +91,10 @@ pub struct DebugReport {
     pub ignored_bytes: usize,
     pub high_bit_bytes: usize,
     pub limit_reached: bool,
+    /// Result of the DNC exchange (German lines), DNC mode only.
+    pub dnc: Vec<String>,
+    /// File with the received program data, DNC mode only.
+    pub data_file: Option<PathBuf>,
 }
 
 impl DebugReport {
@@ -113,6 +123,7 @@ impl DebugReport {
         } else if self.telegrams == 0 && self.enq > 0 {
             lines.push("ENQ empfangen, aber keine Telegramme: Die CNC wartet vermutlich auf eine Quittung.".into());
         }
+        lines.extend(self.dnc.iter().cloned());
         if self.limit_reached {
             lines.push("Größengrenze erreicht – Mitschnitt beendet.".into());
         }
@@ -253,7 +264,11 @@ pub fn debug_capture(
         timeline.line(&format!("FEHLER beim Öffnen: {}", error.title))?;
         return Err(error);
     }
-    let result = run(transport, protocol, setup, &mut raw, &mut timeline, clock, token, events, &files.raw);
+    let result = if setup.mode == DebugMode::DncOutput {
+        run_dnc(transport, protocol, setup, files, &mut raw, &mut timeline, clock, token, events)
+    } else {
+        run(transport, protocol, setup, &mut raw, &mut timeline, clock, token, events, &files.raw)
+    };
     transport.close();
     match result {
         Ok(report) => {
@@ -270,6 +285,163 @@ pub fn debug_capture(
             Err(error)
         }
     }
+}
+
+/// Timeline and raw file shared between the logging transport and the DNC step log.
+struct Shared<'b> {
+    timeline: &'b mut Timeline,
+    raw: &'b mut std::fs::File,
+    raw_path: PathBuf,
+    report: DebugReport,
+    error: Option<UserFacingError>,
+}
+
+impl Shared<'_> {
+    fn line(&mut self, text: &str) {
+        if let Err(err) = self.timeline.line(text) {
+            self.error.get_or_insert(err);
+        }
+    }
+}
+
+fn shared<'m, 'b>(mutex: &'m std::sync::Mutex<Shared<'b>>) -> std::sync::MutexGuard<'m, Shared<'b>> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Transport wrapper that writes every byte in both directions into the timeline.
+struct Tap<'a, 'b> {
+    inner: &'a mut dyn Transport,
+    shared: &'a std::sync::Mutex<Shared<'b>>,
+    clock: &'a dyn Clock,
+    start: f64,
+}
+
+impl std::fmt::Debug for Tap<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tap").finish_non_exhaustive()
+    }
+}
+
+impl Transport for Tap<'_, '_> {
+    fn name(&self) -> String {
+        self.inner.name()
+    }
+    fn is_open(&self) -> bool {
+        self.inner.is_open()
+    }
+    fn is_simulated(&self) -> bool {
+        self.inner.is_simulated()
+    }
+    fn open(&mut self) -> Result<(), crate::transport::TransportError> {
+        self.inner.open()
+    }
+    fn close(&mut self) {
+        self.inner.close();
+    }
+    fn write(&mut self, data: &[u8], cancel: &CancelToken) -> Result<usize, crate::transport::TransportError> {
+        let written = self.inner.write(data, cancel)?;
+        if written > 0 {
+            let sent = data.get(..written).unwrap_or_default();
+            let at = self.clock.monotonic() - self.start;
+            let mut s = shared(self.shared);
+            s.report.bytes_tx += written;
+            s.line(&format!("{at:>9.3}  TX        {}  |  {}", hex(sent), describe_bytes(sent)));
+        }
+        Ok(written)
+    }
+    fn read(&mut self, max: usize, cancel: &CancelToken) -> Result<Vec<u8>, crate::transport::TransportError> {
+        let data = self.inner.read(max, cancel)?;
+        if !data.is_empty() {
+            let at = self.clock.monotonic() - self.start;
+            let mut s = shared(self.shared);
+            s.report.bytes_rx += data.len();
+            s.report.high_bit_bytes += data.iter().filter(|b| **b > 0x7F).count();
+            s.report.enq += data.iter().filter(|b| **b == crate::transfer::lsv2::ENQ).count();
+            s.report.eot += data.iter().filter(|b| **b == crate::transfer::lsv2::EOT).count();
+            if let Err(err) = s.raw.write_all(&data).and_then(|()| s.raw.flush()) {
+                let error = file_error(&s.raw_path, &err);
+                s.error.get_or_insert(error);
+            }
+            s.line(&format!("{at:>9.3}  RX        {}  |  {}", hex(&data), describe_bytes(&data)));
+        }
+        Ok(data)
+    }
+    fn out_waiting(&mut self) -> usize {
+        self.inner.out_waiting()
+    }
+    fn modem_status(&mut self) -> ModemStatus {
+        self.inner.modem_status()
+    }
+    fn set_control_lines(
+        &mut self,
+        rts: Option<bool>,
+        dtr: Option<bool>,
+    ) -> Result<(), crate::transport::TransportError> {
+        self.inner.set_control_lines(rts, dtr)
+    }
+    fn reset_input(&mut self) {
+        self.inner.reset_input();
+    }
+}
+
+/// DNC mode: run "Programm auslesen, DNC lokal" with every byte and step in the timeline,
+/// store the received data as a new file.
+#[allow(clippy::too_many_arguments)]
+fn run_dnc(
+    transport: &mut dyn Transport,
+    protocol: &ProtocolSettings,
+    setup: &DebugSetup,
+    files: &DebugFiles,
+    raw: &mut std::fs::File,
+    timeline: &mut Timeline,
+    clock: &dyn Clock,
+    token: &CancelToken,
+    events: &mut dyn EventSink,
+) -> Result<DebugReport, UserFacingError> {
+    use crate::transfer::dnc::{dnc_output, DncEnd};
+    use crate::transfer::lsv2::LinkError;
+    let mutex = std::sync::Mutex::new(Shared {
+        timeline,
+        raw,
+        raw_path: files.raw.clone(),
+        report: DebugReport::default(),
+        error: None,
+    });
+    let start = clock.monotonic();
+    let result = {
+        let mut tap = Tap { inner: transport, shared: &mutex, clock, start };
+        let mut log = |step: String| {
+            let at = clock.monotonic() - start;
+            shared(&mutex).line(&format!("{at:>9.3}  DNC       {step}"));
+        };
+        dnc_output(&mut tap, protocol, setup.max_seconds, clock, token, events, &mut log)
+    };
+    let mut s = mutex.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(error) = s.error.take() {
+        return Err(error);
+    }
+    let mut report = s.report;
+    match result {
+        Ok(output) => {
+            report.dnc.push(format!("DNC: Kennung '{}', {} Datenblöcke (R_PP)", output.ident, output.blocks));
+            report.dnc.push(match &output.end {
+                DncEnd::Finished => "DNC: Ende T_FD – Übertragung vollständig".to_string(),
+                DncEnd::Aborted(text) => format!("DNC: abgebrochen von der CNC: {text}"),
+                DncEnd::DeclinedInput(text) => {
+                    format!("DNC: Einlesen-Anforderung '{text}' mit TDPPF abgelehnt (hier nicht angeboten)")
+                }
+            });
+            if !output.data.is_empty() {
+                let mut file = create(&files.data)?;
+                file.write_all(&output.data).map_err(|e| file_error(&files.data, &e))?;
+                report.dnc.push(format!("DNC: Daten gespeichert in {}", files.data.display()));
+                report.data_file = Some(files.data.clone());
+            }
+        }
+        Err(LinkError::Cancelled) => report.dnc.push("DNC: vom Benutzer beendet".into()),
+        Err(LinkError::Failed(err)) => report.dnc.push(format!("DNC-FEHLER: {}", err.message)),
+    }
+    Ok(report)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -448,6 +620,28 @@ mod tests {
         assert_eq!(report.acks_sent, report.enq + report.telegrams);
         assert!(timeline.contains("\"N10 G0 X10\" CR LF"), "{timeline}");
         assert!(timeline.contains("TX        10 30"));
+    }
+
+    #[test]
+    fn dnc_mode_logs_and_stores_the_program() {
+        use crate::transfer::dnc::tests::{protocol, DncCnc};
+        let clock = FakeClock::default();
+        let p = protocol();
+        let mut cnc = DncCnc::new(&p, Arc::new(clock.clone()), b"RDPP  %10", &[b"%10*%\r\nN10 G54\r\n?\r\n0716\r\n"]);
+        let dir = std::env::temp_dir().join(format!("deckellink-debug-dnc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let files = DebugFiles::for_raw(&dir.join("Debug.bin"));
+        let setup =
+            DebugSetup { mode: DebugMode::DncOutput, header: vec![], max_bytes: 100_000, max_seconds: Some(20.0) };
+        let report = debug_capture(&mut cnc, &p, &setup, &files, &clock, &CancelToken::new(), &mut NoEvents).unwrap();
+        let timeline = std::fs::read_to_string(&files.timeline).unwrap();
+        let data = std::fs::read(&files.data).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(timeline.contains("DNC       PC → CNC: PTPP  %10"), "{timeline}");
+        assert!(timeline.contains("TX        05"), "{timeline}");
+        assert!(report.dnc.iter().any(|l| l.contains("T_FD")), "{:?}", report.dnc);
+        assert_eq!(data, b"%10*%\r\nN10 G54\r\n?\r\n0716\r\n");
     }
 
     #[test]

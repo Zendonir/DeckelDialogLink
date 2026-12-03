@@ -254,7 +254,7 @@ impl FrameDecoder {
 }
 
 #[allow(clippy::cast_precision_loss)]
-pub(crate) fn ms(value: u64) -> f64 {
+pub fn ms(value: u64) -> f64 {
     value as f64 / 1000.0
 }
 

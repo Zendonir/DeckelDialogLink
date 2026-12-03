@@ -24,12 +24,29 @@ Das Profil `dialog11_lsv2_7e1` ist deshalb auf 9600 Baud gestellt (Gerät 6). F�
 
 **Dateiaufbau einer Ausgabe (beobachtet):**
 
-- Jede Datei beginnt mit einer Zeile `%Name`, dann folgt der Inhalt, dann eine Zeile `?` und eine Zeile mit 4 Zeichen (vermutlich Prüfsumme, hexadezimal).
+- Jede Datei beginnt mit einer Zeile `%Name`, dann folgt der Inhalt, dann eine Zeile `?` und eine Zeile mit der Prüfsumme (4 Hex-Ziffern).
 - Ein Programm besteht aus zwei Dateien: Kopf `%10   ( -D11-000028- - - )` und Inhalt `%10*%   ( -D11-000028- - - )` mit den NC-Sätzen.
 - Werkzeugdatei: `%TT`, je Werkzeug eine Zeile wie `TT1 I/M:M R4 L160 S0 (3D Taster)`.
 - Maschinenparameter: Gruppen `%MPGnn (Name)`, 23 Gruppen.
 - Die gesamte Ausgabe endet mit `EOT`. Programme enthalten nicht zwingend `M30`; `EOT` gilt deshalb beim Empfang als vollständiges Ende.
-- **Der Prüfsummen-Algorithmus ist unbekannt.** DeckelLink berechnet ihn nicht. Unverändert empfangene Dateien enthalten die Originalprüfsummen; aus Vorlagen erzeugte Dateien (z. B. Werkzeugdateien) haben keine gültige Prüfsumme – ob die Steuerung sie dann annimmt, ist offen.
+- **Prüfsumme:** 16-Bit-Summe aller Zeichen vom `%` der Kennung bis vor die Zeile `?`, **ohne CR, LF und Leerzeichen**, als 4 Hex-Ziffern. Nachgerechnet an allen 26 Dateien der Ausgaben vom 03.12.2026 (Programm-Vorspann, Programm, Werkzeugdatei, 23 Maschinendaten-Gruppen) – alle stimmen. DeckelLink ergänzt `?` und Prüfsumme beim Erzeugen einer Werkzeugdatei. Ob die Steuerung eine so erzeugte Datei annimmt, ist noch nicht geprüft.
+
+**LSV2 über Gerät 6 (Debug-Mitschnitt 12:43):**
+
+```
+CNC → PC  ENQ
+PC → CNC  DLE 0
+CNC → PC  DLE STX "RDPP  %10" DLE ETX 31
+PC → CNC  DLE 1
+CNC → PC  EOT
+```
+
+- Rahmung **transparent** (`DLE STX … DLE ETX`) und **BCC = XOR über den Text und ETX** sind damit bestätigt (`0x31`).
+- Jedes Telegramm ist ein eigener Austausch `ENQ` … `EOT`; die Steuerung beginnt im DNC-Betrieb (auch bei „Auslesen“ über Gerät 6) mit einem DNC-Telegramm `RDPP` + Kennung, so wie im Steuerungshandbuch 3 beschrieben.
+- Ohne Antwort wiederholt die Steuerung `ENQ` alle ca. **3,1 s**, nach 4 Versuchen folgt `EOT` und die Meldung **8103 LSV2-Fehler** (passt zu T_A = 3 s und 3 Wiederholungen aus HB3). Auf `DLE 1` folgt `EOT`; danach wartet die Steuerung auf die DNC-Antwort `PTPP` des Rechners und meldet ohne sie ebenfalls 8103.
+- **DNC extern:** Die Steuerung sendet nichts von sich aus, sie wartet auf den Rechner (Mitschnitt 12:49 leer).
+
+**DNC-Protokoll laut Steuerungshandbuch 3** (Zusammenfassung aus PR #1): Auslesen, DNC lokal: Steuerung `RDPP`+Kennung → PC `PTPP`+Kennung → Steuerung `M_RT` → PC `T_NB` → Steuerung `R_PP`+Daten … `T_FD`. Einlesen, DNC lokal: Steuerung `TDPP`+Kennung → PC `PRPP`+Kennung (nicht bereit: `TDPPF`) → Steuerung `M_RR` → PC `R_PP`+Daten → Steuerung `T_NB` … → PC `T_FD`. Unbekannte Funktionen werden mit angehängtem `F` zurückgesendet; Abbruch mit `T_BD`. DeckelLink setzt seit 0.10.0-alpha.4 den Ablauf **Auslesen, DNC lokal** als Debug-Test um. Annahmen, die noch an der Maschine zu prüfen sind: `PTPP` wiederholt die Kennung aus `RDPP` unverändert, `T_NB` trägt keinen weiteren Text, `R_PP` enthält den Dateitext unverändert.
 
 ## Schnittstelle
 

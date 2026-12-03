@@ -80,8 +80,8 @@ impl DeckelApp {
             notes
                 .push("Diese Werkzeugdatei wurde aus einer Vorlage erzeugt - das Format ist NICHT verifiziert.".into());
             notes.push(
-                "Ohne Prüfsumme: Die Steuerung schließt jede Datei mit '?' und einer Prüfsumme ab, deren Berechnung \
-                 unbekannt ist. Ob die DIALOG 11 die Datei annimmt, ist nicht geprüft."
+                "Ende '?' und Prüfsumme wurden nach der an 26 Dateien dieser FP2A bestätigten Regel ergänzt. Ob die \
+                 DIALOG 11 eine so erzeugte Datei annimmt, ist noch nicht geprüft."
                     .into(),
             );
         }
@@ -117,7 +117,7 @@ impl DeckelApp {
                 self.lib.tool_status = Some((
                     true,
                     "Beobachtetes Format eingetragen (%TT / TT{T} I/M:M R{R} L{L} S0 ({NAME})) – mit \
-                     \"Vorlage speichern\" übernehmen. Prüfsumme (? + 4 Zeichen) wird NICHT erzeugt."
+                     \"Vorlage speichern\" übernehmen. Ende ? und Prüfsumme werden beim Erzeugen ergänzt."
                         .into(),
                 ));
             }
@@ -131,7 +131,11 @@ impl DeckelApp {
     /// on the transfer page (sending still needs the confirmation there).
     pub fn export_tool_file(&mut self) -> Option<PathBuf> {
         let now = self.now();
+        // DIALOG 11 layout (header starting with %, no own footer): close with ? and checksum
+        let close =
+            self.lib.template.header.trim_start().starts_with('%') && self.lib.template.footer.trim().is_empty();
         let result = export_tool_file(&self.lib.tools, &self.lib.template).map_err(|e| e.0).and_then(|data| {
+            let data = if close { deckellink_core::tooldb::append_d11_end(&data) } else { data };
             std::fs::create_dir_all(&self.paths.exports).map_err(|e| e.to_string())?;
             let stem = format!("WERKZEUGE_{}", now.format("%Y%m%d_%H%M%S"));
             let path =

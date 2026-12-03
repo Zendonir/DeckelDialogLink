@@ -294,7 +294,7 @@ impl DeckelApp {
         header.extend(test.steps.iter().enumerate().map(|(i, step)| format!("  {}. {step}", i + 1)));
         let setup = DebugSetup { mode: test.mode, header, max_bytes: CAPTURE_LIMIT, max_seconds: None };
         // the test CNC answers like a CNC sending over LSV2 when acknowledgements are sent
-        let purpose = if test.mode == DebugMode::Lsv2Answer { Purpose::Receive } else { Purpose::Capture };
+        let purpose = if test.mode == DebugMode::Listen { Purpose::Capture } else { Purpose::Receive };
         let mut transport = self.transport(&profile, purpose);
         self.capture_file = Some(path.clone());
         self.debug_summary.clear();
@@ -338,6 +338,9 @@ impl DeckelApp {
         match result {
             Ok(report) => {
                 self.debug_summary = report.summary();
+                if let Some(data) = &report.data_file {
+                    self.log.info(format!("DNC: Programm empfangen und gespeichert: {}", data.display()));
+                }
                 let text = format!(
                     "Debug-Mitschnitt beendet: {} Bytes empfangen, {} gesendet – {}",
                     report.bytes_rx,

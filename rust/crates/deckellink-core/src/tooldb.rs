@@ -281,12 +281,36 @@ impl ToolExportTemplate {
 
     /// Layout of the tool file as observed in one output of a real FP2A on 2026-12-03
     /// (`%TT`, then `TT1 I/M:M R4 L160 S0 (3D Taster)`). The meaning of `I/M:M` and `S0` is
-    /// unknown, they are kept literally. Each file of the control ends with `?` and a
-    /// checksum whose algorithm is unknown, so no footer is generated: a file created from
-    /// this template carries no valid checksum (not verified whether the control accepts it).
+    /// unknown, they are kept literally. The end `?` and the checksum are appended when the
+    /// file is created (see [`append_d11_end`]).
     pub fn observed_dialog11() -> Self {
         Self { header: "%TT".into(), line: "TT{T} I/M:M R{R} L{L} S0 ({NAME})".into(), footer: String::new() }
     }
+}
+
+/// Checksum of a DIALOG 11 file: 16-bit sum of all characters from the `%` of the
+/// identification up to (not including) the `?` line, without CR, LF and spaces, written as
+/// four hex digits. Confirmed on 26 files output by a real FP2A on 2026-12-03 (programs,
+/// tool file, machine data) and on 69 machine data groups before.
+pub fn d11_checksum(file: &[u8]) -> String {
+    let sum = file
+        .iter()
+        .filter(|b| !matches!(**b, b'\r' | b'\n' | b' '))
+        .fold(0u16, |acc, b| acc.wrapping_add(u16::from(*b)));
+    format!("{sum:04X}")
+}
+
+/// Close a file with the end identification `?` and its checksum (CRLF line ends).
+pub fn append_d11_end(file: &[u8]) -> Vec<u8> {
+    let mut out = file.to_vec();
+    if !out.is_empty() && !out.ends_with(b"\n") {
+        out.extend_from_slice(b"\r\n");
+    }
+    let checksum = d11_checksum(file);
+    out.extend_from_slice(b"?\r\n");
+    out.extend_from_slice(checksum.as_bytes());
+    out.extend_from_slice(b"\r\n");
+    out
 }
 
 /// Tool calls of a program that are missing in the tool table.
@@ -478,6 +502,17 @@ pub fn parse_tool_file(data: &[u8], template: &ToolExportTemplate) -> Result<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checksum_matches_files_of_the_fp2a() {
+        assert_eq!(d11_checksum(b"%TT\r\nTT1 I/M:M R4 L160 S0 (3D Taster)\r\n"), "0819");
+        assert_eq!(d11_checksum(b"%10   ( -D11-000028- - - )\r\n"), "0388");
+        assert_eq!(d11_checksum(b"%10*%   ( -D11-000028- - - )\r\nN10 G54\r\nN20 G0 X10\r\n"), "0716");
+        assert_eq!(
+            append_d11_end(b"%TT\r\nTT1 I/M:M R4 L160 S0 (3D Taster)"),
+            b"%TT\r\nTT1 I/M:M R4 L160 S0 (3D Taster)\r\n?\r\n0819\r\n"
+        );
+    }
 
     #[test]
     fn observed_dialog11_template_reads_received_tool_file() {

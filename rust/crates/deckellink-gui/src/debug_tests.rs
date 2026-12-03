@@ -19,7 +19,7 @@ pub struct DebugTest {
 impl DebugTest {
     /// Answering needs the LSV2 framing of the profile.
     pub fn needs_lsv2(&self) -> bool {
-        self.mode == DebugMode::Lsv2Answer
+        self.mode != DebugMode::Listen
     }
 }
 
@@ -30,6 +30,20 @@ pub const DEBUG_TESTS: &[DebugTest] = &[
         mode: DebugMode::Listen,
         purpose: "Alles aufzeichnen, was an der Schnittstelle ankommt.",
         steps: &["F1 drücken.", "An der CNC eine beliebige Ausgabe starten.", "Nach dem Ende F8 STOPP."],
+    },
+    DebugTest {
+        id: "dnc_auslesen",
+        title: "NEU · DNC lokal: Programm auslesen (Ablauf nach Handbuch 3)",
+        mode: DebugMode::DncOutput,
+        purpose: "Antwortet der CNC nach dem DNC-Protokoll (RDPP → PTPP, dann T_NB je Block) und speichert das \
+                  Programm als .nc-Datei. Nur Richtung CNC → PC; ein Einlesen-Wunsch der CNC wird mit TDPPF abgelehnt.",
+        steps: &[
+            "F1 drücken.",
+            "An der CNC: DATEN-TRANSFER (3 8 7) → F2 Auslesen (oder F4 DNC lokal → Auslesen), Gerät 6, BEFEHLE %10, \
+             START.",
+            "Warten, bis die CNC fertig ist oder eine Meldung zeigt (Meldungsnummer notieren).",
+            "F8 STOPP. Bei Erfolg liegt das Programm als Debug_dnc_auslesen_….nc im Ordner raw.",
+        ],
     },
     DebugTest {
         id: "auslesen_geraet6",

@@ -2,6 +2,17 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.10.0-alpha.4] – 2026-12-03
+
+### Neu (Rust)
+- **Debug-Test „DNC lokal: Programm auslesen (Ablauf nach Handbuch 3)“:** DeckelLink antwortet auf `RDPP` mit `PTPP`, fordert jeden Block mit `T_NB` an und speichert die `R_PP`-Daten als `Debug_dnc_auslesen_<Zeit>.nc`. Jeder Schritt und jedes Byte steht in der `.log.txt`. Nur Richtung CNC → PC; ein Einlesen-Wunsch der CNC (`TDPP`) wird mit `TDPPF` abgelehnt.
+- **Werkzeugdatei mit Prüfsumme:** Beim Erzeugen nach dem beobachteten Format ergänzt DeckelLink `?` und die Prüfsumme (16-Bit-Summe aller Zeichen ohne CR, LF und Leerzeichen – an allen 26 Dateien der Ausgaben vom 03.12.2026 nachgerechnet).
+
+### Erkenntnisse aus den Mitschnitten vom 03.12.2026
+- LSV2 über Gerät 6: transparente Rahmung und BCC = XOR über Text + ETX bestätigt; die Steuerung beginnt mit dem DNC-Telegramm `RDPP  %10` und wiederholt `ENQ` alle ca. 3,1 s (4 Versuche, dann 8103 LSV2-Fehler).
+- DNC extern: die Steuerung sendet nichts von sich aus.
+- Dokumentation in `docs/DIALOG11.md` und der Verifikations-Checkliste ergänzt.
+
 ## [Rust 0.10.0-alpha.3] – 2026-12-03
 
 ### Neu (Rust): erweiterter Debug-Mitschnitt
