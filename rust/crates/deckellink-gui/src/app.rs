@@ -154,6 +154,8 @@ pub enum Action {
     Lib(crate::lib_app::LibAction),
     /// Start recording everything the port receives into a file (stop with Cancel).
     StartCapture,
+    /// Select the guided debug recording.
+    SelectDebugTest(usize),
     /// Open the folder with recordings and raw data in the file manager.
     OpenRawFolder,
     /// Start or end the DNC receive (LSV2 profile only).
@@ -258,6 +260,10 @@ pub struct DeckelApp {
     pub test_machine: Option<String>,
     /// Current recording of the terminal page (file being written).
     pub capture_file: Option<PathBuf>,
+    /// Selected guided debug recording (index into `debug_tests::DEBUG_TESTS`).
+    pub debug_test: usize,
+    /// Summary of the last debug recording.
+    pub debug_summary: Vec<String>,
     /// DNC receive: after each LSV2 transmission the next receive starts automatically.
     pub dnc_active: bool,
     /// Transmissions received during the current DNC session.
@@ -349,6 +355,8 @@ impl DeckelApp {
             run_clock: deckellink_core::clock::SystemClock::default(),
             test_machine: None,
             capture_file: None,
+            debug_test: 0,
+            debug_summary: Vec::new(),
             dnc_active: false,
             dnc_count: 0,
             receive_started_at: None,
@@ -598,6 +606,11 @@ impl DeckelApp {
             Action::SimulateProgram => self.simulate_loaded_program(),
             Action::Lib(action) => self.handle_lib(action),
             Action::StartCapture => self.start_capture(),
+            Action::SelectDebugTest(index) => {
+                if index < crate::debug_tests::DEBUG_TESTS.len() && !self.busy() {
+                    self.debug_test = index;
+                }
+            }
             Action::ToggleDnc => {
                 if self.dnc_active {
                     self.dnc_active = false;

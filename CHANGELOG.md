@@ -2,6 +2,13 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.10.0-alpha.3] – 2026-12-03
+
+### Neu (Rust): erweiterter Debug-Mitschnitt
+- Seite 6 **Terminal / Debug-Mitschnitt** mit geführten Tests für die FP2A: freier Mitschnitt, Auslesen über Gerät 6 (LSV2), DNC lokal – nur zuhören, DNC lokal – mit Quittungen, DNC extern – nur zuhören, Einlesen über Gerät 6 – nur zuhören, Maschinenparameter über Gerät 6. Jeder Test zeigt die Bedienschritte an der CNC.
+- Je Mitschnitt drei neue Dateien im Ordner `raw`: `Debug_<Test>_<Zeit>.bin` (Rohdaten), `.log.txt` (Zeitachse in Sekunden, RX/TX, Hex und lesbare Steuerzeichen, erkannte LSV2-Telegramme mit BCC-Prüfung, Leitungszustände CTS/DSR/DCD/RI, Pausen, Profil- und Schnittstellenangaben, Zusammenfassung mit Hinweisen) und `.hex.txt`.
+- Im Modus „mit Quittungen“ sendet DeckelLink nur `DLE 0`/`DLE 1` – keine Programme, Befehle oder Anforderungen (siehe `docs/SAFETY.md`).
+
 ## [Rust 0.10.0-alpha.2] – 2026-12-03
 
 ### Neu (Rust)

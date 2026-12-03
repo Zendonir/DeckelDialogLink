@@ -172,7 +172,7 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
             ]
         }
         Page::Terminal => [
-            styled("MITSCHNITT\nSTARTEN", Action::StartCapture, app.receive_gate().allowed, KeyStyle::Transfer),
+            styled("DEBUG\nSTARTEN", Action::StartCapture, app.receive_gate().allowed, KeyStyle::Transfer),
             key(if app.terminal_hex { "ANZEIGE\nASCII" } else { "ANZEIGE\nHEX" }, Action::ToggleHex, true),
             key("LEEREN", Action::ClearTerminal, true),
             key("ORDNER\nÖFFNEN", Action::OpenRawFolder, true),
@@ -1055,30 +1055,7 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
 
 fn terminal_page(app: &mut DeckelApp, ui: &mut Ui) {
     let capturing = app.task.as_ref().is_some_and(|t| t.kind == crate::worker::TaskKind::Capture);
-    screen_box(ui, "Mitschnitt – alles Empfangene in eine Datei", |ui| {
-        ui.label(
-            RichText::new(format!(
-                "F1 öffnet die Schnittstelle mit dem aktiven Profil ({}) und schreibt jedes empfangene Byte sofort in \
-                 eine neue Datei im Ordner raw – unabhängig davon, ob es ein Programm, eine Parameter- oder \
-                 Werkzeugdatei ist. Es wird nichts gesendet. An der CNC die Ausgabe starten, danach F8 STOPP. Zur \
-                 Datei entsteht eine lesbare Hex-Ansicht (.hex.txt). F4 öffnet den Ordner.",
-                app.profile.serial.frame()
-            ))
-            .color(DIM),
-        );
-        if let Some(path) = &app.capture_file {
-            let bytes: usize = if capturing {
-                app.traffic.iter().filter(|t| t.direction == Direction::Rx).map(|t| t.data.len()).sum()
-            } else {
-                std::fs::metadata(path).map_or(0, |m| usize::try_from(m.len()).unwrap_or(0))
-            };
-            let (tone, title) =
-                if capturing { (Tone::Info, "Mitschnitt läuft") } else { (Tone::Ok, "Letzter Mitschnitt") };
-            message(ui, tone, title, |ui| {
-                ui.label(RichText::new(format!("{}  –  {}", path.display(), format_bytes(bytes))).monospace());
-            });
-        }
-    });
+    debug_box(app, ui, capturing);
     ui.label(RichText::new(format!(
         "{} Einträge (max. {})  |  Anzeige {}  |  Rohdaten gelangen nur bei aktiviertem Rohdatenprotokoll in die Protokolldatei.",
         app.traffic.len(),
@@ -1105,6 +1082,76 @@ fn terminal_page(app: &mut DeckelApp, ui: &mut Ui) {
                 });
             }
         });
+    });
+}
+
+/// Guided debug recordings: choose the test, follow the steps at the CNC, send the files.
+fn debug_box(app: &mut DeckelApp, ui: &mut Ui, capturing: bool) {
+    use crate::debug_tests::{get, DEBUG_TESTS};
+    let test = get(app.debug_test);
+    screen_box(ui, "Debug-Mitschnitt – für die Auswertung", |ui| {
+        let mut selected = None;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Test:").monospace().color(DIM));
+            ui.add_enabled_ui(!app.busy(), |ui| {
+                egui::ComboBox::from_id_salt("debug-test").width(520.0).selected_text(test.title).show_ui(ui, |ui| {
+                    for (index, entry) in DEBUG_TESTS.iter().enumerate() {
+                        if ui.selectable_label(index == app.debug_test, entry.title).clicked() {
+                            selected = Some(index);
+                        }
+                    }
+                });
+            });
+        });
+        if let Some(index) = selected {
+            app.push(Action::SelectDebugTest(index));
+        }
+        ui.label(RichText::new(test.purpose).color(TEXT));
+        ui.label(
+            RichText::new(format!(
+                "Modus: {}  |  Profil: {} ({})",
+                test.mode.label(),
+                app.profile.display_name,
+                app.profile.serial.frame()
+            ))
+            .monospace()
+            .color(DIM),
+        );
+        if test.needs_lsv2() && !app.profile.protocol.is_lsv2() {
+            message(ui, Tone::Warn, "LSV2-Profil nötig", |ui| {
+                ui.label("Unter 7 Einstellungen das Profil „DIALOG 11 – DNC/LSV2 9600 7E1 (Gerät 6)“ wählen.");
+            });
+        }
+        for (i, step) in test.steps.iter().enumerate() {
+            ui.label(RichText::new(format!("{}. {step}", i + 1)).color(TEXT));
+        }
+        ui.label(
+            RichText::new(
+                "DeckelLink sendet in keinem Test Programme, Befehle oder Anforderungen – höchstens LSV2-Quittungen. \
+                 Es entstehen drei Dateien im Ordner raw: .bin (Rohdaten), .log.txt (Zeitablauf mit Steuerzeichen, \
+                 Telegrammen und Leitungszuständen) und .hex.txt. Diese Dateien zur Auswertung schicken; F4 öffnet \
+                 den Ordner.",
+            )
+            .size(11.5)
+            .color(DIM),
+        );
+        if let Some(path) = &app.capture_file {
+            let bytes: usize = if capturing {
+                app.traffic.iter().filter(|t| t.direction == Direction::Rx).map(|t| t.data.len()).sum()
+            } else {
+                std::fs::metadata(path).map_or(0, |m| usize::try_from(m.len()).unwrap_or(0))
+            };
+            let (tone, title) =
+                if capturing { (Tone::Info, "Mitschnitt läuft") } else { (Tone::Ok, "Letzter Mitschnitt") };
+            message(ui, tone, title, |ui| {
+                ui.label(RichText::new(format!("{}  –  {}", path.display(), format_bytes(bytes))).monospace());
+                if !capturing {
+                    for line in &app.debug_summary {
+                        ui.label(line);
+                    }
+                }
+            });
+        }
     });
 }
 

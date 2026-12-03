@@ -8,6 +8,7 @@
 pub mod app;
 pub mod app_extra;
 pub mod applog;
+pub mod debug_tests;
 pub mod lib_app;
 pub mod logic;
 pub mod run_app;

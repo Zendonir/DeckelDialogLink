@@ -59,3 +59,7 @@ Schreiben ist mehrfach abgesichert (Details: [PARAMETERS.md](PARAMETERS.md)): Pr
 
 ## Verantwortung des Betreibers
 Die Prüfung und Freigabe jedes Programms an der Maschine, die Einhaltung der Betriebsanweisungen und die Inbetriebnahme der Schnittstelle (siehe [COMMISSIONING.md](COMMISSIONING.md)) liegen beim Betreiber. Die Software wird ohne Gewährleistung bereitgestellt (MIT-Lizenz).
+
+## Debug-Mitschnitt (Rust, ab 0.10.0-alpha.3)
+
+Der Debug-Mitschnitt auf Seite 6 dient nur der Inbetriebnahme. In den Tests „nur zuhören“ sendet DeckelLink nichts. In den Tests „mit Quittungen“ sendet DeckelLink ausschließlich die LSV2-Verbindungsquittungen `DLE 0` (auf `ENQ`) und abwechselnd `DLE 1`/`DLE 0` (auf ein empfangenes Telegramm) – niemals Programme, Telegramme mit Text, `ENQ`, Befehle oder Anforderungen. Auch im Test „DNC extern“ gibt es keinen Zugriff auf den Programmspeicher der Steuerung; es wird nur aufgezeichnet, was die CNC von sich aus sendet.

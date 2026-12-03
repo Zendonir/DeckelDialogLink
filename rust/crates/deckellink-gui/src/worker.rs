@@ -57,7 +57,7 @@ pub enum Outcome {
     ParamsWritten(SendResult),
     Loopback(LoopbackResult),
     Format(Result<(usize, FormatGuess), UserFacingError>),
-    Captured(Result<deckellink_core::diagnostics::Recording, UserFacingError>),
+    Captured(Result<deckellink_core::debugcapture::DebugReport, UserFacingError>),
 }
 
 #[derive(Debug)]

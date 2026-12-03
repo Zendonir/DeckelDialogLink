@@ -236,19 +236,30 @@ impl DeckelApp {
         self.extra.loopback_result = Some(result);
     }
 
-    /// Recording: open the port with the profile settings and write everything received into
-    /// a new file in the raw data folder until stopped. Nothing is sent.
+    /// Debug recording (guided test or free): open the port with the profile settings and
+    /// write everything received into a raw file and a readable timeline in the raw data
+    /// folder until stopped. Only LSV2 link acknowledgements may be sent (answer mode).
     pub(crate) fn start_capture(&mut self) {
+        use deckellink_core::debugcapture::{protocol_text, DebugFiles, DebugMode, DebugSetup};
         let gate = self.receive_gate();
         if !gate.allowed {
             self.message = Some(format!("Mitschnitt nicht möglich: {}", gate.reason_text()));
+            return;
+        }
+        let test = crate::debug_tests::get(self.debug_test);
+        if test.needs_lsv2() && !self.profile.protocol.is_lsv2() {
+            self.message = Some(format!(
+                "'{}' sendet LSV2-Quittungen und braucht ein LSV2-Profil (Gerät 6 DNC: 9600 7E1 LSV2) – unter 7 \
+                 Einstellungen wählen.",
+                test.title
+            ));
             return;
         }
         let now = SystemClock::default().now();
         let path = std::fs::create_dir_all(&self.paths.raw).map_err(|e| e.to_string()).and_then(|()| {
             deckellink_core::storage::unique_path(
                 &self.paths.raw,
-                &format!("Mitschnitt_{}", now.format("%Y%m%d_%H%M%S")),
+                &format!("Debug_{}_{}", test.id, now.format("%Y%m%d_%H%M%S")),
                 ".bin",
             )
             .map_err(|e| e.to_string())
@@ -260,23 +271,50 @@ impl DeckelApp {
                 return;
             }
         };
+        let files = DebugFiles::for_raw(&path);
         let profile = self.profile.clone();
-        let mut transport = self.transport(&profile, Purpose::Capture);
+        let serial = &profile.serial;
+        let mut header = vec![
+            format!("DeckelLink {} – Debug-Mitschnitt", env!("CARGO_PKG_VERSION")),
+            format!("Test: {} ({})", test.title, test.id),
+            format!("Zweck: {}", test.purpose),
+            format!("Schnittstelle: {}", self.port_label()),
+            format!("Profil: {} ({})", profile.display_name, profile.id),
+            format!(
+                "Seriell: {} {} Baud, RTS/CTS {}, XON/XOFF {}, DSR/DTR {}",
+                serial.frame(),
+                serial.baud_rate,
+                serial.rts_cts,
+                serial.xon_xoff,
+                serial.dsr_dtr
+            ),
+            format!("Protokoll: {}, {}", profile.protocol.mode.as_str(), protocol_text(&profile.protocol)),
+        ];
+        header.push("Bedienung an der CNC:".into());
+        header.extend(test.steps.iter().enumerate().map(|(i, step)| format!("  {}. {step}", i + 1)));
+        let setup = DebugSetup { mode: test.mode, header, max_bytes: CAPTURE_LIMIT, max_seconds: None };
+        // the test CNC answers like a CNC sending over LSV2 when acknowledgements are sent
+        let purpose = if test.mode == DebugMode::Lsv2Answer { Purpose::Receive } else { Purpose::Capture };
+        let mut transport = self.transport(&profile, purpose);
         self.capture_file = Some(path.clone());
+        self.debug_summary.clear();
         self.traffic.clear();
         self.log.info(format!(
-            "Mitschnitt gestartet auf {} ({}) – Datei {}",
+            "Debug-Mitschnitt '{}' gestartet auf {} ({}, {}) – Datei {}",
+            test.id,
             self.port_label(),
             profile.serial.frame(),
+            test.mode.label(),
             path.display()
         ));
-        self.set_status(crate::app::StatusKind::Active, "Mitschnitt läuft – alles Empfangene wird gespeichert");
+        self.set_status(crate::app::StatusKind::Active, format!("Debug-Mitschnitt läuft: {}", test.title));
         self.spawn(TaskKind::Capture, move |token, sink| {
             let clock = SystemClock::default();
-            Outcome::Captured(deckellink_core::diagnostics::record_to_file(
+            Outcome::Captured(deckellink_core::debugcapture::debug_capture(
                 transport.as_mut(),
-                &path,
-                CAPTURE_LIMIT,
+                &profile.protocol,
+                &setup,
+                &files,
                 &clock,
                 token,
                 sink,
@@ -286,33 +324,35 @@ impl DeckelApp {
 
     pub(crate) fn capture_finished(
         &mut self,
-        result: Result<deckellink_core::diagnostics::Recording, UserFacingError>,
+        result: Result<deckellink_core::debugcapture::DebugReport, UserFacingError>,
     ) {
         let Some(path) = self.capture_file.clone() else { return };
+        // readable companion file next to the raw bytes (also after an error: partial data)
+        if let Ok(data) = std::fs::read(&path) {
+            let dump = deckellink_core::diagnostics::hex_dump(&data);
+            if let Err(err) = deckellink_core::storage::write_new_file(&path.with_extension("hex.txt"), dump.as_bytes())
+            {
+                self.log.warn(format!("Hex-Datei nicht geschrieben: {err}"));
+            }
+        }
         match result {
-            Ok(recording) => {
-                // readable companion file next to the raw bytes
-                let dump = std::fs::read(&path).map(|data| deckellink_core::diagnostics::hex_dump(&data));
-                let text_path = path.with_extension("hex.txt");
-                if let Ok(dump) = dump {
-                    if let Err(err) = deckellink_core::storage::write_new_file(&text_path, dump.as_bytes()) {
-                        self.log.warn(format!("Hex-Datei nicht geschrieben: {err}"));
-                    }
-                }
+            Ok(report) => {
+                self.debug_summary = report.summary();
                 let text = format!(
-                    "Mitschnitt beendet: {} Bytes in {}{}",
-                    recording.bytes,
-                    path.display(),
-                    if recording.limit_reached { " (Größengrenze erreicht)" } else { "" }
+                    "Debug-Mitschnitt beendet: {} Bytes empfangen, {} gesendet – {}",
+                    report.bytes_rx,
+                    report.bytes_tx,
+                    path.display()
                 );
                 self.log.info(text.clone());
                 self.set_status(
                     crate::app::StatusKind::Ready,
-                    format!("Mitschnitt: {} Bytes gespeichert", recording.bytes),
+                    format!("Mitschnitt: {} Bytes gespeichert", report.bytes_rx),
                 );
                 self.notify(text);
             }
             Err(error) => {
+                self.debug_summary = vec![format!("FEHLER: {} {}", error.title, error.technical_details)];
                 self.log.error(format!("Mitschnitt fehlgeschlagen: {}", error.technical_details));
                 self.set_status(crate::app::StatusKind::Error, "Mitschnitt fehlgeschlagen");
                 self.message = Some(format!("{} {}", error.title, error.technical_details));

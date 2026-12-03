@@ -56,7 +56,7 @@ rust/
 3. **Empfangene Dateien** – Empfangsarchiv; jede Datei kann zum Senden geladen werden.
 4. **Maschinenparameter** – Auslesen und Schreiben mit allen Schreibsperren.
 5. **Werkzeuge** – Werkzeugtabelle, Vorlage der Werkzeugdatei (Format nicht verifiziert), Reiter CamCraft.
-6. **Terminal / Mitschnitt** – F1 MITSCHNITT schreibt alles, was an der Schnittstelle ankommt, sofort in eine neue Datei `raw/Mitschnitt_<Zeit>.bin` (dazu eine Hex-Ansicht `.hex.txt`). Es wird nichts gesendet; F8 stoppt.
+6. **Terminal / Debug-Mitschnitt** – Test auswählen (frei, Auslesen über Gerät 6, DNC lokal nur zuhören / mit Quittungen, DNC extern nur zuhören, Einlesen über Gerät 6, Parameter über Gerät 6), Schritte an der CNC befolgen, F1 DEBUG STARTEN, F8 STOPP. Es entstehen `raw/Debug_<Test>_<Zeit>.bin` (Rohdaten), `.log.txt` (Zeitablauf mit Steuerzeichen, erkannten LSV2-Telegrammen, Leitungszuständen, Pausen und Zusammenfassung) und `.hex.txt`. DeckelLink sendet dabei höchstens LSV2-Quittungen (DLE 0/DLE 1) – nie Programme, Befehle oder Anforderungen.
 7. **Einstellungen** – Schnittstelle (COM-Port, TCP, RFC 2217), Profile, Rohdatenprotokoll.
 8. **Protokoll**
 

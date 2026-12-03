@@ -15,6 +15,7 @@ pub mod appdata;
 pub mod camcraft;
 pub mod clock;
 pub mod commissioning;
+pub mod debugcapture;
 pub mod diagnostics;
 pub mod error;
 pub mod export;

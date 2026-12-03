@@ -608,3 +608,31 @@ fn observed_tool_file_layout() {
     assert!(text.starts_with("%TT\r\nTT1 I/M:M R4 L160 S0 (3D Taster)"), "{text:?}");
     assert!(h.app.library_send_notes(&path).iter().any(|n| n.contains("Ohne Prüfsumme")));
 }
+
+#[test]
+fn debug_recording_with_lsv2_acknowledgements() {
+    let mut h = Harness::new("debugtest");
+    h.act(Action::Navigate(Page::Terminal));
+    // "Auslesen über Gerät 6" answers with LSV2 acknowledgements: needs an LSV2 profile
+    h.act(Action::SelectDebugTest(1));
+    h.act(Action::StartCapture);
+    assert!(!h.app.busy() && h.app.message.as_ref().is_some_and(|m| m.contains("LSV2-Profil")));
+    h.act(Action::SelectProfile("dialog11_lsv2_7e1".into()));
+    h.app.test_machine = Some("lsv2_ok".into());
+    h.act(Action::StartCapture);
+    assert!(h.app.busy());
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(3000) {
+        std::thread::sleep(Duration::from_millis(20));
+        h.frame();
+    }
+    h.act(Action::Cancel);
+    h.wait_idle();
+    let raw = h.app.capture_file.clone().unwrap();
+    assert!(raw.file_name().unwrap().to_string_lossy().starts_with("Debug_auslesen_geraet6_"));
+    let timeline = std::fs::read_to_string(raw.with_extension("log.txt")).unwrap();
+    assert!(timeline.contains("Test: 1 · Auslesen über Gerät 6") && timeline.contains("TELEGRAMM"), "{timeline}");
+    assert!(timeline.contains("TX        10 30"), "acknowledgements are logged");
+    assert!(raw.with_extension("hex.txt").is_file());
+    assert!(h.app.debug_summary.iter().any(|l| l.contains("LSV2-Telegramme erkannt")), "{:?}", h.app.debug_summary);
+}
