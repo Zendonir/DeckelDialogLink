@@ -13,6 +13,10 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 - Beginnt die Steuerung eine Ausgabe, die nicht angefordert wurde (z. B. `M RT` auf ein Löschen), beendet DeckelLink sie sofort mit `T BD`, statt sie hängen zu lassen. Sendet sie trotzdem weiter, nimmt DeckelLink den Rest mit `T NB` ab und verwirft ihn, bis `T FD` kommt.
 - **Knopf „Steuerung freigeben“** (CNC-Dateien, neben „Aktualisieren“): Hängt die Steuerung in einer Übertragung, z. B. weil das Inhaltsverzeichnis Programmdaten zeigt, beendet DeckelLink sie wie oben beschrieben. Am 03.12.2026 musste die Steuerung in diesem Zustand neu gestartet werden. Am Speicher der Steuerung wird dabei nichts verändert.
 
+### Neu (Rust)
+- **„Alles sichern“** (CNC-Dateien): liest das Inhaltsverzeichnis und holt jedes Programm sowie die Werkzeugtabelle `%TT` einzeln in einen neuen Ordner `backups/CNC_Sicherung_<Zeit>/` (`Programm_10.nc`, `Werkzeugtabelle.nc`, …). Das ist nur Lesen, niemand muss an der Steuerung „!!“ eingeben. Fehlgeschlagene Programme werden einzeln gemeldet, die übrigen trotzdem gesichert. Der Ordner wird danach rechts angezeigt.
+- **„Programmstruktur anzeigen“** (Knopf „Struktur“ und Rechtsklick auf ein Programm): fordert `PTPD`+Kennung an und zeigt die Antwort, z. B. welche Teile (Unterprogramme, Werkzeug-, Parameterdatei) zu einem Programm gehören. Die Rohdaten werden wie beim Inhaltsverzeichnis unter `raw/` mitgeschrieben, das Format ist noch unbekannt.
+
 ## [Rust 0.10.0-alpha.10] – 2026-12-03
 
 ### Beobachtet an der FP2A (0.10.0-alpha.9)

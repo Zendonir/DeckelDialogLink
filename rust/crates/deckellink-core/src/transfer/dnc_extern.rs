@@ -77,6 +77,8 @@ pub enum ExternJob {
     ReplaceTools { data: Vec<u8> },
     /// End an output/input the control is stuck in (`T BD`); changes nothing.
     Release,
+    /// Read the directory and fetch every program plus `%TT` into a backup (read only).
+    BackupAll,
 }
 
 impl ExternJob {
@@ -84,6 +86,7 @@ impl ExternJob {
         match self {
             ExternJob::Directory => "Inhaltsverzeichnis holen".into(),
             ExternJob::Release => "Steuerung freigeben (T BD)".into(),
+            ExternJob::BackupAll => "Alle Programme und die Werkzeugtabelle sichern".into(),
             ExternJob::Structure(n) => format!("Programmstruktur %{n} holen"),
             ExternJob::Fetch(n) => format!("%{n} holen"),
             ExternJob::Send { name, .. } => format!("%{name} senden"),
@@ -96,7 +99,14 @@ impl ExternJob {
 
     /// Jobs that change the memory of the control (need a confirmation).
     pub fn writes(&self) -> bool {
-        !matches!(self, ExternJob::Directory | ExternJob::Structure(_) | ExternJob::Fetch(_) | ExternJob::Release)
+        !matches!(
+            self,
+            ExternJob::Directory
+                | ExternJob::Structure(_)
+                | ExternJob::Fetch(_)
+                | ExternJob::Release
+                | ExternJob::BackupAll
+        )
     }
 }
 
@@ -557,6 +567,62 @@ fn replace_tools(
     Ok(if has_old { report.with_backup(&file) } else { report })
 }
 
+/// Directory, then every program and `%TT` one by one, each stored with `store` (only `PTCD`
+/// and `PTPP`, nothing in the control is changed). Machine parameters are skipped.
+fn backup_all(
+    link: &mut Lsv2Link<'_>,
+    c: &Ctx,
+    log: StepLog<'_>,
+    store: BackupStore<'_>,
+) -> Result<ExternReport, LinkError> {
+    settle(link, c, log)?;
+    let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
+    let dir = collect_output(link, b"PTCD", b"R *", c.wait, c.block_s, log, &mut none)?;
+    end_stray_output(link, c, &dir.end, log)?;
+    if dir.end != DncEnd::Finished {
+        return Ok(ExternReport::fail(format!(
+            "Inhaltsverzeichnis nicht lesbar ({}) – nichts gesichert.",
+            end_text(&dir.end)
+        )));
+    }
+    let mut names: Vec<String> =
+        directory_names(&dir.data).into_iter().filter(|n| check_name(n, false).is_ok()).collect();
+    let listed = names.len();
+    if !names.iter().any(|n| n == TOOL_TABLE) {
+        names.push(TOOL_TABLE.into());
+    }
+    let (mut saved, mut failed, mut last_file) = (Vec::new(), Vec::new(), None);
+    for name in &names {
+        log(format!("Sicherung: %{name} holen"));
+        let out = fetch(link, c, name, log)?;
+        if out.end != DncEnd::Finished || out.data.is_empty() {
+            if name == TOOL_TABLE && listed < names.len() {
+                log(format!("Keine Werkzeugtabelle gesichert ({})", end_text(&out.end)));
+            } else {
+                failed.push(format!("%{name} ({})", end_text(&out.end)));
+            }
+            continue;
+        }
+        match store(name, &out.data) {
+            Ok(file) => {
+                log(format!("Gespeichert: {file}"));
+                saved.push(format!("%{name}"));
+                last_file = Some(file);
+            }
+            Err(err) => failed.push(format!("%{name} (nicht gespeichert: {err})")),
+        }
+    }
+    let mut text = format!("{} Dateien gesichert: {}.", saved.len(), saved.join(", "));
+    if !failed.is_empty() {
+        text.push_str(&format!(" FEHLGESCHLAGEN: {}.", failed.join(", ")));
+    }
+    let mut report =
+        if failed.is_empty() && !saved.is_empty() { ExternReport::ok(text) } else { ExternReport::fail(text) };
+    report.data = Some(dir);
+    report.backup_file = last_file;
+    Ok(report)
+}
+
 /// Run one job in DNC extern. `store` stores backups (before delete, rename, copy and
 /// replacing the tool table) and returns the file written; an error there stops the job
 /// before anything is changed. `options` holds the unverified settings; its spelling of the
@@ -575,7 +641,7 @@ pub fn run_extern(
 ) -> Result<ExternReport, LinkError> {
     let refuse = |reason: String| protocol_error(ErrorKind::Configuration, reason, "DNC extern");
     match job {
-        ExternJob::Directory | ExternJob::ReplaceTools { .. } | ExternJob::Release => {}
+        ExternJob::Directory | ExternJob::ReplaceTools { .. } | ExternJob::Release | ExternJob::BackupAll => {}
         ExternJob::Structure(n) | ExternJob::Fetch(n) => check_name(n, false).map_err(refuse)?,
         ExternJob::Send { name, .. } | ExternJob::Delete(name) => check_name(name, true).map_err(refuse)?,
         ExternJob::Copy { from, to } | ExternJob::Rename { from, to } => {
@@ -614,6 +680,7 @@ fn run_job(
             settle(link, c, log)?;
             Ok(ExternReport::ok(release(link, c, log)?))
         }
+        ExternJob::BackupAll => backup_all(link, c, log, store),
         ExternJob::Directory | ExternJob::Structure(_) | ExternJob::Fetch(_) => {
             let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
             let out = match job {
@@ -892,6 +959,24 @@ mod tests {
         assert!(r.ok, "{r:?}");
         assert_eq!(memory(&c), vec!["20"]);
         assert!(!c.from_pc.iter().any(|m| m == "T BD"));
+    }
+
+    #[test]
+    fn backup_all_fetches_every_program_and_the_tool_table() {
+        let tt = b"%TT\r\nTT1 R4 L160\r\n".to_vec();
+        let mut c = machine(&[("10", program("10")), ("20", program("20")), ("TT", tt)]);
+        let mut backups = Vec::new();
+        let r = run(&mut c, ExternJob::BackupAll, &mut backups);
+        assert!(r.ok, "{r:?}");
+        assert_eq!(backups, vec!["10", "20", "TT"]);
+        assert!(!ExternJob::BackupAll.writes());
+        assert!(!c.from_pc.iter().any(|m| m.starts_with("PRPP") || m.starts_with("R CL")));
+        // a program that cannot be fetched is reported, the rest is saved
+        let mut c = machine(&[("10", program("10"))]);
+        c.ident_ok = Some(|id: &[u8]| !id.windows(2).any(|w| w == b"10"));
+        let mut backups = Vec::new();
+        let r = run(&mut c, ExternJob::BackupAll, &mut backups);
+        assert!(!r.ok && r.text.contains("FEHLGESCHLAGEN: %10"), "{r:?}");
     }
 
     #[test]

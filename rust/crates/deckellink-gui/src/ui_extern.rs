@@ -132,6 +132,16 @@ fn cnc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
                 act(app, ExternAction::Refresh);
             }
             if ui
+                .add_enabled(idle, screen_key("Alles sichern"))
+                .on_hover_text(
+                    "Holt jedes Programm aus dem Inhaltsverzeichnis und die Werkzeugtabelle einzeln in einen \
+                     neuen Ordner backups/CNC_Sicherung_<Zeit>. Nur Lesen.",
+                )
+                .clicked()
+            {
+                act(app, ExternAction::BackupAll);
+            }
+            if ui
                 .add_enabled(idle, screen_key("Steuerung freigeben"))
                 .on_hover_text(
                     "Hängt die Steuerung in einer Übertragung (z. B. Verzeichnis zeigt Programmdaten), \
@@ -163,6 +173,10 @@ fn cnc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
                         act(app, ExternAction::Fetch(name.clone()));
                         ui.close();
                     }
+                    if ui.add_enabled(idle, egui::Button::new("Programmstruktur anzeigen")).clicked() {
+                        act(app, ExternAction::Structure(name.clone()));
+                        ui.close();
+                    }
                     let program = name.bytes().all(|b| b.is_ascii_digit());
                     if ui.add_enabled(idle && program, egui::Button::new("Kopieren …")).clicked() {
                         act(app, ExternAction::AskCopy(name.clone()));
@@ -189,6 +203,11 @@ fn cnc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
             if ui.add_enabled(idle && selected.is_some(), screen_key("Holen → PC")).clicked() {
                 if let Some(n) = selected.clone() {
                     act(app, ExternAction::Fetch(n));
+                }
+            }
+            if ui.add_enabled(idle && selected.is_some(), screen_key("Struktur")).clicked() {
+                if let Some(n) = selected.clone() {
+                    act(app, ExternAction::Structure(n));
                 }
             }
             if ui.add_enabled(idle && program, screen_key("Kopieren")).clicked() {

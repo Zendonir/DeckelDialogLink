@@ -124,6 +124,10 @@ pub enum ExternAction {
     ToolsAskWrite,
     /// End an output/input the control is stuck in (`T BD`), changes nothing.
     Release,
+    /// Show the structure of a program (`PTPD`).
+    Structure(String),
+    /// Fetch every program and `%TT` into a new backup folder.
+    BackupAll,
 }
 
 /// Result of a job as handed from the worker to the UI.
@@ -270,6 +274,11 @@ impl DeckelApp {
         match action {
             ExternAction::Refresh => self.extern_run(ExternJob::Directory, JobPurpose::Files),
             ExternAction::Release => self.extern_run(ExternJob::Release, JobPurpose::Files),
+            ExternAction::BackupAll => self.extern_run(ExternJob::BackupAll, JobPurpose::Files),
+            ExternAction::Structure(name) => match check_name(&name, false) {
+                Ok(()) => self.extern_run(ExternJob::Structure(name), JobPurpose::Files),
+                Err(err) => self.ext.status = Some((false, err)),
+            },
             ExternAction::SelectCnc(name) => self.ext.selected_cnc = Some(name),
             ExternAction::SelectPc(path) => {
                 self.ext.preview = std::fs::read(&path).ok().map(|d| {
@@ -404,10 +413,21 @@ impl DeckelApp {
         self.spawn(TaskKind::Extern, move |token, sink| {
             let clock = SystemClock::default();
             let mut steps: Vec<String> = Vec::new();
-            let backup_dir = paths.backups.join("dnc_extern");
+            let started = clock.now().format("%Y%m%d_%H%M%S").to_string();
+            // complete backup: one folder per run, files named after the program
+            let all = job == ExternJob::BackupAll;
+            let backup_dir = if all {
+                paths.backups.join(format!("CNC_Sicherung_{started}"))
+            } else {
+                paths.backups.join("dnc_extern")
+            };
             let mut store_backup = |name: &str, data: &[u8]| {
-                let stamp = clock.now().format("%Y%m%d_%H%M%S");
-                store_new(&backup_dir, &format!("{}_{stamp}", d11_label(name)), data).map(|p| p.display().to_string())
+                let stem = if all {
+                    d11_label(name)
+                } else {
+                    format!("{}_{}", d11_label(name), clock.now().format("%Y%m%d_%H%M%S"))
+                };
+                store_new(&backup_dir, &stem, data).map(|p| p.display().to_string())
             };
             let mut result = run_extern(
                 transport.as_mut(),
@@ -515,6 +535,16 @@ impl DeckelApp {
                         .into();
                 } else if report.ok {
                     text = format!("{} Programme in der Steuerung.", self.ext.cnc.len());
+                }
+            }
+            (ExternJob::BackupAll, Some(out)) => {
+                self.apply_directory(out);
+                if let Some(folder) =
+                    report.backup_file.as_deref().and_then(|f| std::path::Path::new(f).parent()).map(PathBuf::from)
+                {
+                    text = format!("{} Ordner: {}", report.text, folder.display());
+                    self.ext.pc_dir = Some(folder);
+                    self.refresh_pc();
                 }
             }
             (ExternJob::Structure(n), Some(out)) => {
