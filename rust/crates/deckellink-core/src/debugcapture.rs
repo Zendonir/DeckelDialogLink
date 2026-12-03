@@ -106,12 +106,14 @@ impl DebugReport {
                 "Steuerzeichen empfangen: ENQ {}, EOT {}, NAK {}, Quittungen (DLE 0/1/;/<) {}",
                 self.enq, self.eot, self.nak, self.acks_received
             ),
-            format!(
+        ];
+        if self.dnc.is_empty() {
+            lines.push(format!(
                 "LSV2-Telegramme erkannt: {} (BCC passt zum Profil: {}), Quittungen gesendet: {}",
                 self.telegrams, self.telegrams_bcc_ok, self.acks_sent
-            ),
-            format!("Bytes außerhalb von Telegrammen: {}", self.ignored_bytes),
-        ];
+            ));
+            lines.push(format!("Bytes außerhalb von Telegrammen: {}", self.ignored_bytes));
+        }
         if self.high_bit_bytes > 0 {
             lines.push(format!(
                 "{} Bytes mit gesetztem Bit 7 – Hinweis auf falsche Parität/Datenbits.",
@@ -120,7 +122,7 @@ impl DebugReport {
         }
         if self.bytes_rx == 0 {
             lines.push("Nichts empfangen: Kabel, Gerätenummer an der CNC, Baudrate und Handshake prüfen.".into());
-        } else if self.telegrams == 0 && self.enq > 0 {
+        } else if self.telegrams == 0 && self.enq > 0 && self.dnc.is_empty() {
             lines.push("ENQ empfangen, aber keine Telegramme: Die CNC wartet vermutlich auf eine Quittung.".into());
         }
         lines.extend(self.dnc.iter().cloned());
@@ -426,7 +428,7 @@ fn run_dnc(
             report.dnc.push(format!("DNC: Kennung '{}', {} Datenblöcke (R_PP)", output.ident, output.blocks));
             report.dnc.push(match &output.end {
                 DncEnd::Finished => "DNC: Ende T_FD – Übertragung vollständig".to_string(),
-                DncEnd::Aborted(text) => format!("DNC: abgebrochen von der CNC: {text}"),
+                DncEnd::Aborted(text) => format!("DNC: Ende ohne T_FD – {text}"),
                 DncEnd::DeclinedInput(text) => {
                     format!("DNC: Einlesen-Anforderung '{text}' mit TDPPF abgelehnt (hier nicht angeboten)")
                 }

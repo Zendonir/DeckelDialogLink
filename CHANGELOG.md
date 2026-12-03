@@ -2,6 +2,12 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.10.0-alpha.5] – 2026-12-03
+
+### Korrigiert (Rust)
+- DNC lokal Auslesen: Die Kennungen werden mit Leerzeichen statt Unterstrich verglichen und gesendet (`M RT`, `T NB`, `R PP`, `T FD`, `T BD`). An der FP2A beobachtet: Die Steuerung hat `PTPP  %10` angenommen und mit `M RT` geantwortet; 0.10.0-alpha.4 erwartete `M_RT` und hat deshalb abgebrochen.
+- Zusammenfassung des DNC-Debug-Tests ohne irreführende Zeilen zu LSV2-Telegrammen.
+
 ## [Rust 0.10.0-alpha.4] – 2026-12-03
 
 ### Neu (Rust)

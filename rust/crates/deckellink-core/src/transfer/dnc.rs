@@ -10,8 +10,11 @@
 //! PC: CNC `RDPP`+id → PC `PTPP`+id → CNC `M_RT` → PC `T_NB` → CNC `R_PP`+data … `T_FD`.
 //! A request to read into the CNC (`TDPP`) is declined with `TDPPF` (not ready), unknown
 //! functions are echoed with `F` appended (HB3). Assumptions not yet confirmed at the
-//! machine: the PC repeats the identification of `RDPP` unchanged in `PTPP`, `T_NB` carries
-//! no further text, and `R_PP` carries the file text unchanged.
+//! machine: `T NB` carries no further text and `R PP` carries the file text unchanged.
+//!
+//! The `_` in the codes of HB3 stands for a space: observed 2026-12-03, the CNC accepted
+//! `PTPP  %10` (identification of `RDPP` repeated unchanged) and answered `M RT`. Codes are
+//! compared with `_` and space treated alike; DeckelLink sends them with a space.
 
 use crate::clock::{CancelToken, Clock};
 use crate::model::ProtocolSettings;
@@ -49,6 +52,11 @@ pub type StepLog<'a> = &'a mut dyn FnMut(String);
 
 fn text_of(telegram: &[u8]) -> String {
     String::from_utf8_lossy(telegram).into_owned()
+}
+
+/// Function code with `_` written as space (HB3 notation `M_RT` = `M RT` on the line).
+pub fn normalized_code(code: &[u8]) -> Vec<u8> {
+    code.iter().map(|b| if *b == b'_' { b' ' } else { *b }).collect()
 }
 
 /// Function code and the rest of a telegram.
@@ -186,19 +194,20 @@ pub fn dnc_output(
             ));
         };
         let (code, rest) = split_code(&message);
-        let short = if code == b"R_PP" { format!("R_PP + {} Zeichen", rest.len()) } else { text_of(&message) };
+        let code = normalized_code(code);
+        let short = if code == b"R PP" { format!("R PP + {} Zeichen", rest.len()) } else { text_of(&message) };
         log(format!("CNC → PC: {short}"));
-        match code {
-            b"M_RT" if expect_ready => expect_ready = false,
-            b"R_PP" if !expect_ready => {
+        match code.as_slice() {
+            b"M RT" if expect_ready => expect_ready = false,
+            b"R PP" if !expect_ready => {
                 output.data.extend_from_slice(rest);
                 output.blocks += 1;
             }
-            b"T_FD" => {
+            b"T FD" => {
                 output.end = DncEnd::Finished;
                 return Ok(output);
             }
-            b"T_BD" => {
+            b"T BD" => {
                 output.end = DncEnd::Aborted(text_of(&message));
                 return Ok(output);
             }
@@ -211,8 +220,8 @@ pub fn dnc_output(
                 return Ok(output);
             }
         }
-        log("PC → CNC: T_NB".into());
-        send_message(&mut link, b"T_NB", block_s)?;
+        log("PC → CNC: T NB".into());
+        send_message(&mut link, b"T NB", block_s)?;
     }
 }
 
@@ -277,15 +286,15 @@ pub(crate) mod tests {
         fn process(&mut self, message: &[u8]) {
             self.from_pc.push(String::from_utf8_lossy(message).into_owned());
             if message.starts_with(b"PTPP") {
-                self.pending.push_back(b"M_RT".to_vec());
-            } else if message == b"T_NB" {
+                self.pending.push_back(b"M RT".to_vec());
+            } else if message == b"T NB" {
                 match self.blocks.pop_front() {
                     Some(block) => {
-                        let mut t = b"R_PP".to_vec();
+                        let mut t = b"R PP".to_vec();
                         t.extend_from_slice(&block);
                         self.pending.push_back(t);
                     }
-                    None => self.pending.push_back(b"T_FD".to_vec()),
+                    None => self.pending.push_back(b"T FD".to_vec()),
                 }
             }
         }
@@ -383,7 +392,7 @@ pub(crate) mod tests {
         assert_eq!(result.ident, "  %10");
         assert_eq!(result.blocks, 2);
         assert!(result.data.starts_with(b"%10   ("));
-        assert_eq!(cnc.from_pc, vec!["PTPP  %10", "T_NB", "T_NB", "T_NB"]);
+        assert_eq!(cnc.from_pc, vec!["PTPP  %10", "T NB", "T NB", "T NB"]);
     }
 
     #[test]
