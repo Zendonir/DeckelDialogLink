@@ -836,6 +836,15 @@ fn receive_page(app: &mut DeckelApp, ui: &mut Ui) {
             ],
         );
         ui.label(RichText::new("Erst hier F1 EMPFANG STARTEN, dann an der CNC START drücken.").color(DIM));
+        if app.profile.protocol.is_lsv2() {
+            ui.label(
+                RichText::new(
+                    "Gerät 6 (DNC lokal): DeckelLink antwortet nach Handbuch 3 auf RDPP mit PTPP und fordert jeden \
+                     Block mit T NB an. Mit F6 DNC-EMPFANG nimmt DeckelLink auch mehrere Programme (!!) nacheinander an.",
+                )
+                .color(DIM),
+            );
+        }
     });
     if app.dnc_active {
         message(ui, Tone::Info, "DNC-Empfang aktiv", |ui| {
@@ -847,8 +856,8 @@ fn receive_page(app: &mut DeckelApp, ui: &mut Ui) {
             ));
             ui.label(
                 RichText::new(
-                    "Programme von der CNC anfordern (DNC lokal „Laden“) ist noch nicht möglich – der Inhalt dieser \
-                     Anforderung ist unbekannt. Die Telegramme stehen im Terminal und in den gespeicherten Dateien.",
+                    "Einlesen in die CNC und Nachladen: Datei auf Seite 1 laden und mit SENDEN bzw. NACHLADEN \
+                     bestätigen – erst dann beantwortet DeckelLink eine Anforderung der CNC (TDPP).",
                 )
                 .color(DIM),
             );
@@ -1473,6 +1482,19 @@ fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack:
         });
     }
     ui.label(RichText::new(SCOPE_NOTICE).color(DIM));
+    if app.profile.protocol.is_lsv2() {
+        message(ui, Tone::Info, "DNC lokal (Handbuch 3)", |ui| {
+            ui.label(if drip_feed {
+                "Nach der Bestätigung wartet DeckelLink auf die Anforderung der CNC (TDPP). An der CNC das \
+                 Programm im Nachladebetrieb (Gerät 6) wählen und dort starten. DeckelLink liefert die Daten \
+                 nur, wenn die CNC sie mit T NB anfordert."
+            } else {
+                "Nach der Bestätigung wartet DeckelLink auf die Anforderung der CNC (TDPP). An der CNC: \
+                 DATEN-TRANSFER → Einlesen, Gerät 6, freie Programmnummer (z. B. %99), START. Die Datei wird \
+                 genau einmal übertragen."
+            });
+        });
+    }
     ui.add_space(4.0);
     if drip_feed {
         message(ui, Tone::Error, "Nachladebetrieb", |ui| {

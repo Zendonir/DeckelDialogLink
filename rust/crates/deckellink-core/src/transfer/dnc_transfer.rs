@@ -1,0 +1,424 @@
+//! Program transfer over the DNC protocol of the DIALOG 11 ("DNC lokal", Steuerungshandbuch 3)
+//! for LSV2 profiles: the operator starts every transfer at the CNC.
+//!
+//! - [`DncProgramSender`] (Einlesen / Nachladen, PC → CNC): after the confirmation on the PC
+//!   it waits for `TDPP` of the CNC and delivers the confirmed file exactly once. An output
+//!   request (`RDPP`) meanwhile is answered with `RDPPF ` (not ready).
+//! - [`DncProgramReceiver`] (Auslesen, CNC → PC): waits for `RDPP` and receives the program.
+//!   An input request (`TDPP`) meanwhile is answered with `TDPPF ` (not ready).
+//!
+//! DeckelLink never starts the machine or a program: in drip-feed mode the CNC requests each
+//! portion with `T NB` while it executes the program the operator started.
+
+use crate::clock::{CancelToken, Clock};
+use crate::error::UserFacingError;
+use crate::model::Profile;
+use crate::nc::TransformResult;
+use crate::storage::sha256_hex;
+use crate::transfer::dnc::{decline, serve_input, serve_output, wait_request, DncEnd, DncInput, DncOutput, Request};
+use crate::transfer::lsv2::{ms, protocol_error, LinkError, Lsv2Link};
+use crate::transfer::{
+    EndReason, Event, EventSink, ProgressTracker, ReceiveProgress, ReceiveResult, ReceiveState, SendResult, SendState,
+};
+use crate::transport::{describe, ErrorKind, Transport};
+
+/// Whether a transfer with `profile` over `transport` uses the DNC protocol: every LSV2 profile
+/// on a real interface. The built-in simulated LSV2 CNC (automatic tests and the Python parity
+/// check only) models the plain LSV2 transfer and keeps the previous senders.
+pub fn uses_dnc(profile: &Profile, transport: &dyn Transport) -> bool {
+    profile.protocol.is_lsv2() && !transport.is_simulated()
+}
+
+fn optional_ms(value: u64) -> Option<f64> {
+    (value > 0).then(|| ms(value))
+}
+
+fn block_time(profile: &Profile) -> f64 {
+    ms(profile.protocol.ack_timeout_ms).max(3.0)
+}
+
+fn note(link: &mut Lsv2Link<'_>, text: String) {
+    link.emit(Event::Note(format!("DNC: {text}")));
+}
+
+/// Einlesen / Nachladen of a confirmed file when the CNC asks for it (`TDPP`).
+pub struct DncProgramSender<'a> {
+    transport: &'a mut dyn Transport,
+    profile: &'a Profile,
+    clock: &'a dyn Clock,
+    token: &'a CancelToken,
+    events: &'a mut dyn EventSink,
+    pub drip_feed: bool,
+    /// Details of the exchange (set after `send`).
+    pub input: Option<DncInput>,
+}
+
+impl std::fmt::Debug for DncProgramSender<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DncProgramSender").field("drip_feed", &self.drip_feed).finish_non_exhaustive()
+    }
+}
+
+impl<'a> DncProgramSender<'a> {
+    pub fn new(
+        transport: &'a mut dyn Transport,
+        profile: &'a Profile,
+        clock: &'a dyn Clock,
+        token: &'a CancelToken,
+        events: &'a mut dyn EventSink,
+        drip_feed: bool,
+    ) -> Self {
+        Self { transport, profile, clock, token, events, drip_feed, input: None }
+    }
+
+    /// Wait for the request of the CNC and deliver `payload`; never panics.
+    pub fn send(&mut self, payload: &TransformResult) -> SendResult {
+        let started_at = self.clock.now();
+        let t0 = self.clock.monotonic();
+        let operation = if self.drip_feed { "Nachladen (DNC)" } else { "Einlesen in die CNC (DNC)" };
+        let profile = self.profile;
+        let clock = self.clock;
+        let drip = self.drip_feed;
+        let mut tracker = ProgressTracker::new(payload);
+        let mut link =
+            Lsv2Link::new(&mut *self.transport, &profile.protocol, clock, self.token.clone(), &mut *self.events);
+        let outcome = run_send(&mut link, profile, clock, payload, &mut tracker, drip);
+        let mut error: Option<UserFacingError> = None;
+        let state = match outcome {
+            Ok(input) => {
+                let state = match &input.end {
+                    DncEnd::Finished => SendState::Completed,
+                    DncEnd::Aborted(text) | DncEnd::DeclinedInput(text) => {
+                        let mut e = UserFacingError::new(format!("Die CNC hat die Übertragung beendet: {text}"));
+                        e.causes = vec![
+                            "Abbruch an der Steuerung (T BD) oder Speicher voll.".into(),
+                            "Die Steuerung hat die Daten nicht angenommen (Antwort mit F und Fehlernummer).".into(),
+                        ];
+                        e.technical_details = text.clone();
+                        e.operation = operation.into();
+                        error = Some(e);
+                        SendState::Failed
+                    }
+                };
+                self.input = Some(input);
+                state
+            }
+            Err(LinkError::Cancelled) => SendState::Cancelled,
+            Err(LinkError::Failed(err)) => {
+                error = Some(describe(&err, operation, &profile.id));
+                SendState::Failed
+            }
+        };
+        link.emit(Event::SendState(state));
+        drop(link);
+        self.transport.close();
+        SendResult {
+            state,
+            bytes_total: payload.data.len(),
+            bytes_sent: tracker.bytes_done,
+            started_at,
+            duration_s: self.clock.monotonic() - t0,
+            sha256: sha256_hex(&payload.data),
+            profile_id: profile.id.clone(),
+            port: self.transport.name(),
+            simulated: self.transport.is_simulated(),
+            error,
+            port_left_open: false,
+        }
+    }
+}
+
+fn run_send(
+    link: &mut Lsv2Link<'_>,
+    profile: &Profile,
+    clock: &dyn Clock,
+    payload: &TransformResult,
+    tracker: &mut ProgressTracker<'_>,
+    drip_feed: bool,
+) -> Result<DncInput, LinkError> {
+    let block_s = block_time(profile);
+    let max_text = usize::try_from(profile.protocol.max_telegram_length).unwrap_or(usize::MAX);
+    // T_WA: drip-feed waits while the CNC memory is full (profile limit), else T_GZ-like limit
+    let wa_wait = if drip_feed { optional_ms(profile.protocol.drip_feed_ack_timeout_ms) } else { Some(120.0) };
+    link.emit(Event::SendState(SendState::OpeningPort));
+    if !link.transport().is_open() {
+        link.transport().open()?;
+    }
+    let status = link.transport().modem_status();
+    link.emit(Event::Modem(status));
+    link.emit(Event::SendState(SendState::WaitingForHandshake));
+    note(link, "bereit – an der CNC Einlesen (DNC lokal, Gerät 6) bzw. das Programm starten".into());
+    let wait = optional_ms(profile.protocol.link_timeout_ms);
+    let mut log_lines: Vec<String> = Vec::new();
+    loop {
+        let request = {
+            let mut log = |s: String| log_lines.push(s);
+            wait_request(link, wait, block_s, &mut log)
+        };
+        for line in log_lines.drain(..) {
+            note(link, line);
+        }
+        let Some(request) = request? else {
+            return Err(protocol_error(
+                ErrorKind::Timeout,
+                "Die CNC hat keine Übertragung angefordert (kein TDPP).",
+                link.transport_name(),
+            ));
+        };
+        match &request {
+            Request::Output(_) => {
+                let mut log = |s: String| log_lines.push(s);
+                decline(link, &request, block_s, "PC wartet auf Einlesen, nicht auf Auslesen", &mut log)?;
+                for line in log_lines.drain(..) {
+                    note(link, line);
+                }
+            }
+            Request::Input(text) => {
+                link.emit(Event::SendState(if drip_feed { SendState::DripFeeding } else { SendState::Sending }));
+                tracker.start(clock.monotonic());
+                link.emit(Event::Progress(tracker.snapshot(clock.monotonic())));
+                let mut log = |s: String| log_lines.push(s);
+                let mut progress = |l: &mut Lsv2Link<'_>, _blocks: usize, bytes: usize| {
+                    let p = tracker.advance(bytes.saturating_sub(tracker.bytes_done), clock.monotonic());
+                    l.emit(Event::Progress(p));
+                };
+                let result =
+                    serve_input(link, text, &payload.data, max_text, wa_wait, block_s, &mut log, &mut progress);
+                for line in log_lines.drain(..) {
+                    note(link, line);
+                }
+                if result.is_ok() {
+                    link.emit(Event::SendState(SendState::Finishing));
+                }
+                return result;
+            }
+        }
+    }
+}
+
+/// Auslesen: receive a program the operator outputs at the CNC (`RDPP`).
+pub struct DncProgramReceiver<'a> {
+    transport: &'a mut dyn Transport,
+    profile: &'a Profile,
+    clock: &'a dyn Clock,
+    token: &'a CancelToken,
+    events: &'a mut dyn EventSink,
+    /// Details of the exchange (set after `receive`).
+    pub output: Option<DncOutput>,
+}
+
+impl std::fmt::Debug for DncProgramReceiver<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DncProgramReceiver").finish_non_exhaustive()
+    }
+}
+
+impl<'a> DncProgramReceiver<'a> {
+    pub fn new(
+        transport: &'a mut dyn Transport,
+        profile: &'a Profile,
+        clock: &'a dyn Clock,
+        token: &'a CancelToken,
+        events: &'a mut dyn EventSink,
+    ) -> Self {
+        Self { transport, profile, clock, token, events, output: None }
+    }
+
+    /// Receive one program; never panics.
+    pub fn receive(&mut self) -> ReceiveResult {
+        let started_at = self.clock.now();
+        let t0 = self.clock.monotonic();
+        let profile = self.profile;
+        let clock = self.clock;
+        let mut first_at = None;
+        let mut link =
+            Lsv2Link::new(&mut *self.transport, &profile.protocol, clock, self.token.clone(), &mut *self.events);
+        let outcome = run_receive(&mut link, profile, clock, t0, &mut first_at);
+        let mut error: Option<UserFacingError> = None;
+        let (state, end_reason, raw) = match outcome {
+            Ok(None) => (ReceiveState::TimedOut, EndReason::NoData, Vec::new()),
+            Ok(Some(output)) => {
+                let result = match &output.end {
+                    DncEnd::Finished => (ReceiveState::Completed, EndReason::Eot, output.data.clone()),
+                    DncEnd::Aborted(text) | DncEnd::DeclinedInput(text) => {
+                        let mut e = UserFacingError::new(format!("Die CNC hat die Ausgabe beendet: {text}"));
+                        e.causes = vec!["Abbruch an der Steuerung (T BD) oder Fehler an der Steuerung.".into()];
+                        e.technical_details = text.clone();
+                        e.operation = "Auslesen (DNC)".into();
+                        error = Some(e);
+                        (ReceiveState::Failed, EndReason::Error, output.data.clone())
+                    }
+                };
+                self.output = Some(output);
+                result
+            }
+            Err(LinkError::Cancelled) => (ReceiveState::Cancelled, EndReason::Cancelled, Vec::new()),
+            Err(LinkError::Failed(err)) => {
+                error = Some(describe(&err, "Auslesen (DNC)", &profile.id));
+                (ReceiveState::Failed, EndReason::Error, Vec::new())
+            }
+        };
+        link.emit(Event::ReceiveState(state));
+        drop(link);
+        self.transport.close();
+        let last_at = (!raw.is_empty()).then(|| self.clock.now());
+        ReceiveResult {
+            state,
+            raw,
+            end_reason,
+            started_at,
+            duration_s: self.clock.monotonic() - t0,
+            profile_id: profile.id.clone(),
+            port: self.transport.name(),
+            simulated: self.transport.is_simulated(),
+            first_byte_at: first_at,
+            last_byte_at: last_at,
+            error,
+        }
+    }
+}
+
+fn run_receive(
+    link: &mut Lsv2Link<'_>,
+    profile: &Profile,
+    clock: &dyn Clock,
+    t0: f64,
+    first_at: &mut Option<chrono::DateTime<chrono::FixedOffset>>,
+) -> Result<Option<DncOutput>, LinkError> {
+    let block_s = block_time(profile);
+    link.emit(Event::ReceiveState(ReceiveState::OpeningPort));
+    if !link.transport().is_open() {
+        link.transport().open()?;
+    }
+    let status = link.transport().modem_status();
+    link.emit(Event::Modem(status));
+    link.emit(Event::ReceiveState(ReceiveState::Listening));
+    note(link, "bereit – an der CNC Auslesen (DNC lokal, Gerät 6) starten".into());
+    let wait = optional_ms(profile.receive.first_byte_timeout_ms);
+    let mut log_lines: Vec<String> = Vec::new();
+    loop {
+        let request = {
+            let mut log = |s: String| log_lines.push(s);
+            wait_request(link, wait, block_s, &mut log)
+        };
+        for line in log_lines.drain(..) {
+            note(link, line);
+        }
+        let Some(request) = request? else { return Ok(None) };
+        match &request {
+            Request::Input(_) => {
+                let mut log = |s: String| log_lines.push(s);
+                decline(link, &request, block_s, "PC wartet auf Auslesen, nicht auf Einlesen", &mut log)?;
+                for line in log_lines.drain(..) {
+                    note(link, line);
+                }
+            }
+            Request::Output(text) => {
+                *first_at = Some(clock.now());
+                link.emit(Event::ReceiveState(ReceiveState::Receiving));
+                let mut log = |s: String| log_lines.push(s);
+                let mut progress = |l: &mut Lsv2Link<'_>, _blocks: usize, bytes: usize| {
+                    let elapsed = clock.monotonic() - t0;
+                    l.emit(Event::ReceiveProgress(ReceiveProgress {
+                        state: ReceiveState::Receiving,
+                        bytes_received: bytes,
+                        elapsed_s: elapsed,
+                        idle_s: 0.0,
+                    }));
+                };
+                let result = serve_output(link, text, None, block_s, &mut log, &mut progress);
+                for line in log_lines.drain(..) {
+                    note(link, line);
+                }
+                link.emit(Event::ReceiveState(ReceiveState::Finalizing));
+                return result.map(Some);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clock::FakeClock;
+    use crate::transfer::dnc::tests::{protocol, DncCnc};
+    use std::sync::Arc;
+
+    fn profile() -> Profile {
+        let mut profile =
+            crate::profile::builtin_profiles().0.into_iter().find(|p| p.id == "dialog11_lsv2_7e1").unwrap();
+        profile.protocol = protocol();
+        profile
+    }
+
+    fn payload(data: &[u8]) -> TransformResult {
+        let mut ends = Vec::new();
+        for (i, b) in data.iter().enumerate() {
+            if *b == b'\n' {
+                ends.push(i + 1);
+            }
+        }
+        TransformResult {
+            data: data.to_vec(),
+            line_count: ends.len(),
+            line_end_offsets: ends,
+            ..TransformResult::default()
+        }
+    }
+
+    #[test]
+    fn receiver_reads_one_program() {
+        let clock = FakeClock::default();
+        let p = profile();
+        let mut cnc = DncCnc::new(&p.protocol, Arc::new(clock.clone()), b"RDPP  %10", &[b"%10\r\nN10 G0\r\n"]);
+        let mut events: Vec<Event> = Vec::new();
+        let token = CancelToken::new();
+        let mut receiver = DncProgramReceiver::new(&mut cnc, &p, &clock, &token, &mut events);
+        let result = receiver.receive();
+        assert_eq!(result.state, ReceiveState::Completed, "{:?}", result.error);
+        assert_eq!(result.raw, b"%10\r\nN10 G0\r\n");
+        assert!(events.iter().any(|e| matches!(e, Event::Note(n) if n.contains("PTPP"))));
+    }
+
+    #[test]
+    fn sender_answers_input_request_per_hb3() {
+        let clock = FakeClock::default();
+        let p = profile();
+        let mut cnc = DncCnc::new(&p.protocol, Arc::new(clock.clone()), b"TDPP  %99", &[]);
+        cnc.interrupt = true;
+        let mut line = b"N10 G0 X10 Y20 Z30 F1000 S2000 M3 (".to_vec();
+        line.extend(std::iter::repeat_n(b'A', 120));
+        line.extend_from_slice(b")\r\n");
+        let mut data = b"%99\r\n".to_vec();
+        data.extend_from_slice(&line);
+        data.extend_from_slice(b"N20 M30\r\n");
+        let pl = payload(&data);
+        let mut events: Vec<Event> = Vec::new();
+        let token = CancelToken::new();
+        let mut sender = DncProgramSender::new(&mut cnc, &p, &clock, &token, &mut events, true);
+        let result = sender.send(&pl);
+        assert_eq!(result.state, SendState::Completed, "{:?}", result.error);
+        assert_eq!(result.bytes_sent, data.len());
+        let input = sender.input.clone().unwrap();
+        assert_eq!(input.ident, "  %99");
+        assert_eq!(cnc.from_pc.first().map(String::as_str), Some("PRPP  %99"));
+        assert_eq!(cnc.from_pc.last().map(String::as_str), Some("T FD"));
+        let sent: Vec<u8> =
+            cnc.from_pc.iter().filter_map(|m| m.strip_prefix("R PP")).flat_map(|m| m.as_bytes().to_vec()).collect();
+        assert_eq!(sent, data);
+        assert!(cnc.from_pc.iter().all(|m| m.len() <= 126));
+    }
+
+    #[test]
+    fn sender_declines_output_request_and_waits() {
+        let clock = FakeClock::default();
+        let mut p = profile();
+        p.protocol.link_timeout_ms = 5000;
+        let mut cnc = DncCnc::new(&p.protocol, Arc::new(clock.clone()), b"RDPP  %10", &[]);
+        let mut events: Vec<Event> = Vec::new();
+        let token = CancelToken::new();
+        let result = DncProgramSender::new(&mut cnc, &p, &clock, &token, &mut events, false).send(&payload(b"%1\r\n"));
+        assert_eq!(result.state, SendState::Failed);
+        assert_eq!(cnc.from_pc, vec!["RDPPF "]);
+    }
+}

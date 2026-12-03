@@ -1,9 +1,11 @@
-//! Reading and writing parameter files over the configured protocol (plain or LSV2).
+//! Reading and writing parameter files over the configured protocol (plain, or the DNC
+//! protocol on LSV2 with the request coming from the CNC).
 
 use crate::clock::{CancelToken, Clock};
 use crate::model::Profile;
 use crate::nc::TransformResult;
 use crate::parameters::parameter_profile;
+use crate::transfer::dnc_transfer::{uses_dnc, DncProgramReceiver, DncProgramSender};
 use crate::transfer::lsv2_transfer::{Lsv2ProgramReceiver, Lsv2ProgramSender};
 use crate::transfer::receiver::ProgramReceiver;
 use crate::transfer::sender::ProgramSender;
@@ -19,6 +21,9 @@ pub fn read_parameters(
     events: &mut dyn EventSink,
 ) -> ReceiveResult {
     let effective = parameter_profile(profile);
+    if uses_dnc(&effective, transport) {
+        return DncProgramReceiver::new(transport, &effective, clock, token, events).receive();
+    }
     if effective.protocol.is_lsv2() {
         return Lsv2ProgramReceiver::new(transport, &effective, clock, token, events).receive();
     }
@@ -35,6 +40,9 @@ pub fn write_parameters(
     events: &mut dyn EventSink,
 ) -> SendResult {
     let effective = parameter_profile(profile);
+    if uses_dnc(&effective, transport) {
+        return DncProgramSender::new(transport, &effective, clock, token, events, false).send(payload);
+    }
     if effective.protocol.is_lsv2() {
         let mut sender = Lsv2ProgramSender::new(transport, &effective, clock, token, events, false);
         sender.program_name = "PARAMETER".into();

@@ -103,7 +103,7 @@ deckellink-cli param-read --port COM3 --archiv D:\DeckelLink
 deckellink-cli param-write NEU.par --port COM3 --freischalten --archiv D:\DeckelLink
 ```
 
-Mit einem LSV2-Profil wird über LSV2 übertragen. `--drip` startet den Nachladebetrieb. Er ist nur mit LSV2-Profil möglich, und die CNC bestimmt das Tempo: Das nächste Telegramm geht erst nach ihrer Quittung hinaus. DeckelLink startet die Bearbeitung nie. Die LSV2-Einzelheiten bleiben unverifiziert, bis sie an der FP2A geprüft sind (siehe `docs/VERIFICATION_CHECKLIST.md`).
+Mit einem LSV2-Profil wird an einer realen Schnittstelle nach dem DNC-Protokoll (DNC lokal, Steuerungshandbuch 3) übertragen: DeckelLink wartet auf die Anforderung der CNC (`TDPP` beim Einlesen/Nachladen, `RDPP` beim Auslesen). `--drip` startet den Nachladebetrieb. Er ist nur mit LSV2-Profil möglich, und die CNC bestimmt das Tempo: Das nächste Telegramm geht erst nach ihrer Quittung hinaus. DeckelLink startet die Bearbeitung nie. Die LSV2-Einzelheiten bleiben unverifiziert, bis sie an der FP2A geprüft sind (siehe `docs/VERIFICATION_CHECKLIST.md`).
 
 **Maschinenparameter** werden nur als Datei übertragen. Zum Auslesen startet man die Ausgabe an der CNC. Geschrieben wird nur in eine Parametereingabe, die an der CNC freigegeben ist. Fernbefehle gibt es nicht. `param-write` prüft dieselben Sperren wie die Python-Version, in dieser Reihenfolge:
 

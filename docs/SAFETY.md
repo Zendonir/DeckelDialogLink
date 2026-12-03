@@ -35,6 +35,10 @@ Programmstart, Achsbewegungen, Betriebsartenwahl oder ein frei beschreibbares Be
 | M30/M82 | nie automatisch; nur per Profil und ausdrücklicher Bestätigung |
 | Datenschutz in Logs | keine NC-Inhalte im Standardlog; Rohdatenlog nur nach Aktivierung |
 
+## DNC lokal (Gerät 6, ab 0.10.0-alpha.7)
+
+Mit einem LSV2-Profil arbeitet DeckelLink nach dem DNC-Protokoll des Steuerungshandbuchs 3. Den Anstoß gibt immer der Bediener an der CNC (`TDPP` zum Einlesen/Nachladen, `RDPP` zum Auslesen). DeckelLink beantwortet `TDPP` nur, wenn eine Datei auf dem PC unmittelbar vorher ausgewählt und bestätigt wurde, und überträgt sie genau einmal. Ohne Bestätigung antwortet DeckelLink mit `TDPPF ` (nicht bereit). DNC extern (Fernzugriff auf den Programmspeicher) wird nicht angeboten. Abbruch am PC sendet `T BD`.
+
 ## Nachladebetrieb (LSV2)
 
 Im Nachladebetrieb arbeitet die Maschine, während Daten übertragen werden. Zusätzliche Maßnahmen:

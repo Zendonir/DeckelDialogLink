@@ -55,7 +55,7 @@ CNC → PC  EOT
 - **Unbekannte Funktion (Abschnitt 1):** die ersten 4 Zeichen werden mit angehängtem `F` als Telegramm zurückgesendet.
 - **LSV2 (Kapitel 3):** höchstens 126 Zeichen je Telegramm, 3 Wiederholungen; T_A 3 s, T_B 3 s, T_R 24 s, T_GZ 30 s.
 
-DeckelLink 0.10.0-alpha.6 setzt **Auslesen** danach um (Debug-Test): `T WA` → warten, mehrere Programme bei „!!“ (je Programm eine Datei), Einlesen-Anforderung → `TDPPF ` (nicht bereit), unbekannte Funktion → erste 4 Zeichen + `F`. Annahme: Nach `T FD` wartet DeckelLink 30 s (T_GZ) auf eine weitere Anforderung. Einlesen und Nachladen über DNC lokal sind noch nicht umgesetzt.
+DeckelLink 0.10.0-alpha.6 setzt **Auslesen** danach um (Debug-Test): `T WA` → warten, mehrere Programme bei „!!“ (je Programm eine Datei), Einlesen-Anforderung → `TDPPF ` (nicht bereit), unbekannte Funktion → erste 4 Zeichen + `F`. Annahme: Nach `T FD` wartet DeckelLink 30 s (T_GZ) auf eine weitere Anforderung. Ab 0.10.0-alpha.7 laufen Senden (Einlesen), Nachladen, Empfangen (Auslesen) und Maschinenparameter mit einem LSV2-Profil im normalen Betrieb nach diesen Abläufen. Datenblöcke beim Einlesen: höchstens 126 Zeichen Telegrammtext (`R PP` + 122 Datenzeichen), möglichst nach einem Zeilenende getrennt. Annahmen, an der FP2A noch zu prüfen: nach `T FD` des PCs folgt keine weitere Antwort der CNC; der Dateitext wird unverändert (mit `%`-Kopf, `?` und Prüfsumme) übertragen; Wartezeit nach `T WA` beim Einlesen 120 s, beim Nachladen laut Profil (`drip_feed_ack_timeout_ms`).
 
 ## Schnittstelle
 

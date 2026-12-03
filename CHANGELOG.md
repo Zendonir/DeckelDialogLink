@@ -2,6 +2,18 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.10.0-alpha.7] – 2026-12-03
+
+### Neu (Rust): DNC lokal im normalen Betrieb (Steuerungshandbuch 3)
+Mit dem Profil „DIALOG 11 – DNC/LSV2 9600 7E1 (Gerät 6)“ laufen alle Übertragungen jetzt nach dem DNC-Protokoll. Den Anstoß gibt immer der Bediener an der CNC.
+- **Senden = Einlesen in die CNC:** Datei laden, SENDEN bestätigen. DeckelLink wartet auf die Anforderung der CNC (`TDPP`), antwortet mit `PRPP`, sendet die Daten nach `M RR` in Blöcken von höchstens 126 Zeichen (je Block `R PP`, Quittung `T NB` der CNC) und schließt mit `T FD`. Die bestätigte Datei wird genau einmal übertragen.
+- **Nachladen:** wie Einlesen; meldet die CNC `T WA` (Speicher voll), wartet DeckelLink auf ihr nächstes `T NB`. DeckelLink startet nie die Bearbeitung.
+- **Empfangen = Auslesen:** `RDPP` → `PTPP`, je Block `T NB`, Ende `T FD`. F6 DNC-EMPFANG nimmt mehrere Programme nacheinander an (z. B. „!!“).
+- **Maschinenparameter** über Gerät 6 laufen ebenso nach diesem Ablauf (Schreibsperren unverändert).
+- Abbruch am PC während Einlesen/Nachladen sendet `T BD` (Abbruch durch Rechner). Jeder Protokollschritt steht im Protokoll (ohne Programminhalt).
+- Eine falsche Anforderung (z. B. Auslesen, während DeckelLink zum Einlesen bereit ist) wird mit `RDPPF ` bzw. `TDPPF ` (nicht bereit) beantwortet.
+- Noch an der FP2A zu prüfen: Einlesen und Nachladen über Gerät 6 (das Auslesen ist bis `M RT` beobachtet).
+
 ## [Rust 0.10.0-alpha.6] – 2026-12-03
 
 ### Geändert (Rust): DNC lokal Auslesen genau nach Steuerungshandbuch 3

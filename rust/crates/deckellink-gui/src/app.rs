@@ -15,6 +15,7 @@ use deckellink_core::parameters::{
     ParameterCandidate, ParameterDiff, ParameterWriteGate,
 };
 use deckellink_core::profilestore::ProfileStore;
+use deckellink_core::transfer::dnc_transfer::{uses_dnc, DncProgramReceiver, DncProgramSender};
 use deckellink_core::transfer::lsv2_transfer::{Lsv2ProgramReceiver, Lsv2ProgramSender};
 use deckellink_core::transfer::receiver::{process_received, ProgramReceiver, ReceivedProgram};
 use deckellink_core::transfer::sender::ProgramSender;
@@ -730,7 +731,9 @@ impl DeckelApp {
         let kind = if drip_feed { TaskKind::DripFeed } else { TaskKind::Send };
         self.spawn(kind, move |token, sink| {
             let clock = SystemClock::default();
-            let result = if profile.protocol.is_lsv2() {
+            let result = if uses_dnc(&profile, transport.as_ref()) {
+                DncProgramSender::new(transport.as_mut(), &profile, &clock, token, sink, drip_feed).send(&payload)
+            } else if profile.protocol.is_lsv2() {
                 let mut sender = Lsv2ProgramSender::new(transport.as_mut(), &profile, &clock, token, sink, drip_feed);
                 sender.program_name = name;
                 sender.send(&payload)
@@ -758,7 +761,9 @@ impl DeckelApp {
         self.receive_started_at = Some(std::time::Instant::now());
         self.spawn(TaskKind::Receive, move |token, sink| {
             let clock = SystemClock::default();
-            let result = if profile.protocol.is_lsv2() {
+            let result = if uses_dnc(&profile, transport.as_ref()) {
+                DncProgramReceiver::new(transport.as_mut(), &profile, &clock, token, sink).receive()
+            } else if profile.protocol.is_lsv2() {
                 Lsv2ProgramReceiver::new(transport.as_mut(), &profile, &clock, token, sink).receive()
             } else {
                 ProgramReceiver::new(transport.as_mut(), &profile, &clock, token, sink).receive()
@@ -861,6 +866,10 @@ impl DeckelApp {
                 }
             }
             Event::Modem(status) => self.modem = Some(status),
+            Event::Note(text) => {
+                self.message = Some(text.clone());
+                self.log.info(text);
+            }
         }
     }
 

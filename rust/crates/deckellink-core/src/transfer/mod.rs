@@ -1,6 +1,7 @@
 //! Sending and receiving (plain protocol). LSV2 follows in a later stage of the Rust port.
 
 pub mod dnc;
+pub mod dnc_transfer;
 pub mod lsv2;
 pub mod lsv2_transfer;
 pub mod receiver;
@@ -180,6 +181,8 @@ pub enum Event {
     ReceiveProgress(ReceiveProgress),
     Traffic(TrafficEvent),
     Modem(ModemStatus),
+    /// Step of a protocol exchange for the application log (German, never NC data).
+    Note(String),
 }
 
 /// Receiver of transfer events. Implementations must not block for long.

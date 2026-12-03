@@ -14,6 +14,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use deckellink_core::clock::{CancelToken, Clock, SystemClock};
+use deckellink_core::transfer::dnc_transfer::{uses_dnc, DncProgramReceiver, DncProgramSender};
 use deckellink_core::transfer::lsv2_transfer::{Lsv2ProgramReceiver, Lsv2ProgramSender};
 use deckellink_core::transfer::receiver::{process_received, ProgramReceiver};
 use deckellink_core::transfer::sender::ProgramSender;
@@ -545,6 +546,7 @@ impl EventSink for Console {
                     eprintln!("  {} Bytes empfangen", p.bytes_received);
                 }
             }
+            Event::Note(text) => eprintln!("  {text}"),
             Event::Traffic(_) | Event::Modem(_) => {}
         }
     }
@@ -601,7 +603,10 @@ fn send(args: &[String]) -> Result<ExitCode, String> {
     let clock = SystemClock::default();
     let token = CancelToken::new();
     let mut console = Console::default();
-    let result = if profile.protocol.is_lsv2() {
+    let result = if uses_dnc(&profile, transport.as_ref()) {
+        // real CNC: DNC protocol, the request comes from the CNC (HB3 "DNC lokal")
+        DncProgramSender::new(transport.as_mut(), &profile, &clock, &token, &mut console, options.drip).send(&payload)
+    } else if profile.protocol.is_lsv2() {
         let mut sender =
             Lsv2ProgramSender::new(transport.as_mut(), &profile, &clock, &token, &mut console, options.drip);
         sender.program_name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -639,7 +644,9 @@ fn receive(args: &[String]) -> Result<ExitCode, String> {
     let clock = SystemClock::default();
     let token = CancelToken::new();
     let mut console = Console::default();
-    let result = if profile.protocol.is_lsv2() {
+    let result = if uses_dnc(&profile, transport.as_ref()) {
+        DncProgramReceiver::new(transport.as_mut(), &profile, &clock, &token, &mut console).receive()
+    } else if profile.protocol.is_lsv2() {
         Lsv2ProgramReceiver::new(transport.as_mut(), &profile, &clock, &token, &mut console).receive()
     } else {
         ProgramReceiver::new(transport.as_mut(), &profile, &clock, &token, &mut console).receive()
