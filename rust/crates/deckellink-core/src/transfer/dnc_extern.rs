@@ -416,7 +416,7 @@ pub fn run_extern(
         ExternJob::Directory | ExternJob::Structure(_) | ExternJob::Fetch(_) => {
             let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
             let out = match job {
-                ExternJob::Directory => collect_output(link, b"PTCD", b"R CD", c.wait, c.block_s, log, &mut none)?,
+                ExternJob::Directory => collect_output(link, b"PTCD", b"R *", c.wait, c.block_s, log, &mut none)?,
                 ExternJob::Structure(n) => {
                     collect_output(link, &with_code(b"PTPD", n), b"R PD", c.wait, c.block_s, log, &mut none)?
                 }

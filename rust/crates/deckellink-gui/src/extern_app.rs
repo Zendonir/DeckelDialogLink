@@ -132,6 +132,60 @@ pub struct ExternOutcome {
     /// Directory read after a job that changed the control.
     pub directory: Option<DncOutput>,
     pub steps: Vec<String>,
+    /// Directory/structure: raw data and steps stored for the analysis of the format.
+    pub dump: Option<Result<PathBuf, String>>,
+}
+
+/// Store everything a directory or structure job brought (raw bytes, readable text, hex,
+/// protocol steps) under `raw/`, also after a failure: the format of the directory of the
+/// DIALOG 11 is not known yet.
+fn store_dump(
+    paths: &AppPaths,
+    job: &ExternJob,
+    result: &Result<ExternReport, LinkError>,
+    steps: &[String],
+    clock: &SystemClock,
+) -> Result<PathBuf, String> {
+    let stamp = clock.now().format("%Y%m%d_%H%M%S");
+    let stem = match job {
+        ExternJob::Structure(n) => format!("Programmstruktur_{n}_{stamp}"),
+        _ => format!("Inhaltsverzeichnis_{stamp}"),
+    };
+    let data = match result {
+        Ok(report) => report.data.as_ref().map(|o| o.data.clone()).unwrap_or_default(),
+        Err(_) => Vec::new(),
+    };
+    let outcome = match result {
+        Ok(report) => format!("{} ({})", report.text, if report.ok { "ok" } else { "Fehler" }),
+        Err(LinkError::Cancelled) => "abgebrochen".into(),
+        Err(LinkError::Failed(e)) => format!("Fehler: {}", e.message),
+    };
+    let end = match result {
+        Ok(ExternReport { data: Some(o), .. }) => format!("{:?}", o.end),
+        _ => "-".into(),
+    };
+    let mut text = vec![
+        format!("DeckelLink {} – DNC extern: {}", env!("CARGO_PKG_VERSION"), job.label()),
+        format!("Zeit: {stamp}"),
+        format!("Ergebnis: {outcome}"),
+        format!("Ende: {end}"),
+        format!("Daten: {} Bytes", data.len()),
+        String::new(),
+        "Schritte:".into(),
+    ];
+    text.extend(steps.iter().map(|s| format!("  {s}")));
+    text.push(String::new());
+    text.push("Daten lesbar:".into());
+    text.push(readable(&data));
+    text.push(String::new());
+    text.push("Daten hex:".into());
+    text.push(deckellink_core::diagnostics::hex_dump(&data));
+    std::fs::create_dir_all(&paths.raw).map_err(|e| e.to_string())?;
+    let raw = deckellink_core::storage::unique_path(&paths.raw, &stem, ".raw").map_err(|e| e.to_string())?;
+    deckellink_core::storage::write_new_file(&raw, &data).map_err(|e| e.to_string())?;
+    let txt = raw.with_extension("txt");
+    deckellink_core::storage::write_new_file(&txt, text.join("\n").as_bytes()).map_err(|e| e.to_string())?;
+    Ok(txt)
 }
 
 fn store_new(dir: &Path, stem: &str, data: &[u8]) -> Result<PathBuf, String> {
@@ -372,6 +426,8 @@ impl DeckelApp {
                 directory = dir.ok().and_then(|r| r.data);
             }
             transport.close();
+            let dump = matches!(job, ExternJob::Directory | ExternJob::Structure(_))
+                .then(|| store_dump(&paths, &job, &result, &steps, &clock));
             let stored = match (&job, &mut result) {
                 (ExternJob::Fetch(name), Ok(report)) if purpose == JobPurpose::Files => report
                     .data
@@ -384,7 +440,7 @@ impl DeckelApp {
                 LinkError::Cancelled => UserFacingError::new("Abgebrochen."),
                 LinkError::Failed(e) => describe(&e, "DNC extern", &profile.id),
             });
-            Outcome::Extern(Box::new(ExternOutcome { job, purpose, result, stored, directory, steps }))
+            Outcome::Extern(Box::new(ExternOutcome { job, purpose, result, stored, directory, steps, dump }))
         });
     }
 
@@ -405,13 +461,24 @@ impl DeckelApp {
             self.log.info(format!("DNC extern: {step}"));
         }
         self.ext.steps = outcome.steps.clone();
+        let dump_note = match &outcome.dump {
+            Some(Ok(path)) => {
+                self.log.info(format!("DNC extern: Rohdaten gespeichert: {}", path.display()));
+                format!(" Rohdaten: {}", path.display())
+            }
+            Some(Err(err)) => {
+                self.log.warn(format!("DNC extern: Rohdaten nicht gespeichert: {err}"));
+                String::new()
+            }
+            None => String::new(),
+        };
         if let Some(dir) = &outcome.directory {
             self.apply_directory(dir);
         }
         let report = match outcome.result {
             Ok(report) => report,
             Err(err) => {
-                let text = format!("{}: {}", outcome.job.label(), err.title);
+                let text = format!("{}: {}{dump_note}", outcome.job.label(), err.title);
                 self.log.warn(format!("DNC extern: {text}"));
                 self.ext.status = Some((false, text));
                 return;
@@ -424,7 +491,11 @@ impl DeckelApp {
         match (&outcome.job, &report.data) {
             (ExternJob::Directory, Some(out)) => {
                 self.apply_directory(out);
-                if report.ok {
+                if report.ok && self.ext.cnc.is_empty() && !out.data.is_empty() {
+                    text = "Inhaltsverzeichnis empfangen, aber keine Programme erkannt (Format noch unbekannt) – \
+                            bitte die Rohdaten-Datei schicken."
+                        .into();
+                } else if report.ok {
                     text = format!("{} Programme in der Steuerung.", self.ext.cnc.len());
                 }
             }
@@ -456,6 +527,7 @@ impl DeckelApp {
             }
             _ => {}
         }
+        text.push_str(&dump_note);
         if report.ok {
             self.log.info(format!("DNC extern: {text}"));
         } else {

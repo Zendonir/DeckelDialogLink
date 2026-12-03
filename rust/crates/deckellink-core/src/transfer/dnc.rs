@@ -270,7 +270,6 @@ pub fn collect_output(
     progress: BlockProgress<'_>,
 ) -> Result<DncOutput, LinkError> {
     let (_, ident) = split_code(request);
-    let data_label = text_of(data_code);
     log(format!("PC → CNC: {}", text_of(request)));
     send_message(link, request, block_s)?;
     let mut output = DncOutput { ident: text_of(ident), data: Vec::new(), blocks: 0, end: DncEnd::Finished };
@@ -287,12 +286,15 @@ pub fn collect_output(
         timeout = Some(RESPONSE_S);
         let (code, rest) = split_code(&message);
         let code = normalized_code(code);
-        let short =
-            if code == data_code { format!("{data_label} + {} Zeichen", rest.len()) } else { text_of(&message) };
+        let short = if is_data(&code, data_code) {
+            format!("{} + {} Zeichen", text_of(&code), rest.len())
+        } else {
+            text_of(&message)
+        };
         log(format!("CNC → PC: {short}"));
         match code.as_slice() {
             b"M RT" if expect_ready => expect_ready = false,
-            c if c == data_code && !expect_ready => {
+            c if is_data(c, data_code) && !expect_ready => {
                 output.data.extend_from_slice(rest);
                 output.blocks += 1;
                 progress(link, output.blocks, output.data.len());
@@ -326,6 +328,15 @@ pub fn collect_output(
         log("PC → CNC: T NB".into());
         send_message(link, b"T NB", block_s)?;
     }
+}
+
+/// Data telegram of the expected kind. `R *` accepts every `R` code except `R CL` (used for
+/// the directory, whose data code is not verified at the FP2A).
+fn is_data(code: &[u8], data_code: &[u8]) -> bool {
+    if data_code == b"R *" {
+        return code.starts_with(b"R ") && code != b"R CL";
+    }
+    code == data_code
 }
 
 /// Largest text of a DNC telegram (HB3 chapter 3: at most 126 characters).
@@ -807,6 +818,15 @@ pub(crate) mod tests {
 
     pub(crate) fn protocol() -> ProtocolSettings {
         ProtocolSettings { transparent: true, bcc_mode: BccMode::TextEtx, ..ProtocolSettings::default() }
+    }
+
+    #[test]
+    fn directory_accepts_any_r_data_code() {
+        assert!(is_data(b"R CD", b"R *"));
+        assert!(is_data(b"R PD", b"R *"));
+        assert!(!is_data(b"R CL", b"R *"));
+        assert!(!is_data(b"T FD", b"R *"));
+        assert!(!is_data(b"R CD", b"R PP"));
     }
 
     #[test]
