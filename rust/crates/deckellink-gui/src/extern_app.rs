@@ -122,6 +122,8 @@ pub enum ExternAction {
     ToolsTakeOver,
     /// Tools page: open the confirmation for writing `%TT`.
     ToolsAskWrite,
+    /// End an output/input the control is stuck in (`T BD`), changes nothing.
+    Release,
 }
 
 /// Result of a job as handed from the worker to the UI.
@@ -267,6 +269,7 @@ impl DeckelApp {
     pub(crate) fn handle_extern(&mut self, action: ExternAction) {
         match action {
             ExternAction::Refresh => self.extern_run(ExternJob::Directory, JobPurpose::Files),
+            ExternAction::Release => self.extern_run(ExternJob::Release, JobPurpose::Files),
             ExternAction::SelectCnc(name) => self.ext.selected_cnc = Some(name),
             ExternAction::SelectPc(path) => {
                 self.ext.preview = std::fs::read(&path).ok().map(|d| {

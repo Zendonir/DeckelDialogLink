@@ -75,12 +75,15 @@ pub enum ExternJob {
     Rename { from: String, to: String },
     /// Replace the tool table `%TT` of the control with `data`.
     ReplaceTools { data: Vec<u8> },
+    /// End an output/input the control is stuck in (`T BD`); changes nothing.
+    Release,
 }
 
 impl ExternJob {
     pub fn label(&self) -> String {
         match self {
             ExternJob::Directory => "Inhaltsverzeichnis holen".into(),
+            ExternJob::Release => "Steuerung freigeben (T BD)".into(),
             ExternJob::Structure(n) => format!("Programmstruktur %{n} holen"),
             ExternJob::Fetch(n) => format!("%{n} holen"),
             ExternJob::Send { name, .. } => format!("%{name} senden"),
@@ -93,7 +96,7 @@ impl ExternJob {
 
     /// Jobs that change the memory of the control (need a confirmation).
     pub fn writes(&self) -> bool {
-        !matches!(self, ExternJob::Directory | ExternJob::Structure(_) | ExternJob::Fetch(_))
+        !matches!(self, ExternJob::Directory | ExternJob::Structure(_) | ExternJob::Fetch(_) | ExternJob::Release)
     }
 }
 
@@ -272,11 +275,45 @@ fn end_stray_output(link: &mut Lsv2Link<'_>, c: &Ctx, end: &DncEnd, log: StepLog
     let DncEnd::Aborted(text) = end else { return Ok(()) };
     let answer = text.trim_start_matches("Unerwartet: ").trim_start_matches('\u{4}');
     if answer.starts_with("M RT") || (answer.starts_with("R ") && !answer.starts_with("R CLF")) {
-        log("Antwort passt nicht zum Auftrag – Ausgabe der Steuerung mit T BD beendet".into());
-        log("PC → CNC: T BD".into());
-        send_message(link, b"T BD", c.block_s)?;
+        log("Antwort passt nicht zum Auftrag – Ausgabe der Steuerung wird beendet".into());
+        release(link, c, log)?;
     }
     Ok(())
+}
+
+/// Longest wait for further telegrams after `T BD` (seconds).
+const RELEASE_WAIT_S: f64 = 3.0;
+
+/// End an output or input the control is stuck in (observed 2026-12-03: after a repeated
+/// request the control waited for `T NB` until it was restarted): `T BD` (HB3: "nicht bereit"),
+/// then every further data telegram is answered with `T NB` until `T FD`/`T BD` or silence, and
+/// the data are dropped. Nothing in the control is changed. Returns a German summary.
+fn release(link: &mut Lsv2Link<'_>, c: &Ctx, log: StepLog<'_>) -> Result<String, LinkError> {
+    log("PC → CNC: T BD".into());
+    send_message(link, b"T BD", c.block_s)?;
+    let mut dropped = 0usize;
+    for _ in 0..10_000 {
+        let Some(message) = receive_message(link, Some(RELEASE_WAIT_S), c.block_s)? else {
+            break;
+        };
+        let (code, rest) = split_code(&message);
+        let code = normalized_code(code);
+        log(format!("CNC → PC: {} (+ {} Zeichen, verworfen)", String::from_utf8_lossy(&code), rest.len()));
+        match code.as_slice() {
+            b"T FD" | b"T BD" => break,
+            _ if code.starts_with(b"R ") || code == b"M RT" || code == b"T WA" => {
+                dropped += rest.len();
+                log("PC → CNC: T NB".into());
+                send_message(link, b"T NB", c.block_s)?;
+            }
+            _ => break,
+        }
+    }
+    Ok(if dropped == 0 {
+        "Steuerung freigegeben (T BD gesendet, keine weitere Ausgabe).".into()
+    } else {
+        format!("Steuerung freigegeben – angefangene Ausgabe beendet ({dropped} Zeichen verworfen).")
+    })
 }
 
 impl Ctx {
@@ -538,7 +575,7 @@ pub fn run_extern(
 ) -> Result<ExternReport, LinkError> {
     let refuse = |reason: String| protocol_error(ErrorKind::Configuration, reason, "DNC extern");
     match job {
-        ExternJob::Directory | ExternJob::ReplaceTools { .. } => {}
+        ExternJob::Directory | ExternJob::ReplaceTools { .. } | ExternJob::Release => {}
         ExternJob::Structure(n) | ExternJob::Fetch(n) => check_name(n, false).map_err(refuse)?,
         ExternJob::Send { name, .. } | ExternJob::Delete(name) => check_name(name, true).map_err(refuse)?,
         ExternJob::Copy { from, to } | ExternJob::Rename { from, to } => {
@@ -573,6 +610,10 @@ fn run_job(
     store: BackupStore<'_>,
 ) -> Result<ExternReport, LinkError> {
     match job {
+        ExternJob::Release => {
+            settle(link, c, log)?;
+            Ok(ExternReport::ok(release(link, c, log)?))
+        }
         ExternJob::Directory | ExternJob::Structure(_) | ExternJob::Fetch(_) => {
             let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
             let out = match job {
@@ -831,6 +872,20 @@ mod tests {
         assert!(!r.ok, "{r:?}");
         assert_eq!(memory(&c), vec!["10"]);
         assert!(c.from_pc.iter().any(|m| m == "T BD"), "{:?}", c.from_pc);
+        // releasing by hand changes nothing and reports the result
+        let r = go(&mut c, ExternJob::Release, DEFAULT_PAUSE_S);
+        assert!(r.ok && r.text.contains("freigegeben"), "{r:?}");
+        assert!(!ExternJob::Release.writes());
+        assert_eq!(memory(&c), vec!["10"]);
+        // a control that ignores T BD: the rest of its output is taken with T NB and dropped
+        let mut c = make();
+        c.ignore_abort = true;
+        let r = go(&mut c, ExternJob::Delete("10".into()), 0.0);
+        assert!(!r.ok && memory(&c) == vec!["10"], "{r:?}");
+        let tail: Vec<&String> = c.from_pc.iter().skip_while(|m| *m != "T BD").collect();
+        assert!(tail.iter().filter(|m| **m == "T NB").count() >= 2, "{tail:?}");
+        let r = go(&mut c, ExternJob::Directory, DEFAULT_PAUSE_S);
+        assert!(r.ok, "control free again: {r:?}");
         // with the pause every job works
         let mut c = make();
         let r = go(&mut c, ExternJob::Rename { from: "10".into(), to: "20".into() }, DEFAULT_PAUSE_S);

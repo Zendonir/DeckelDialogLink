@@ -582,6 +582,8 @@ pub(crate) mod tests {
         pub(crate) min_gap: Option<f64>,
         last_request: Option<Vec<u8>>,
         last_seen: f64,
+        /// `T BD` is handled like `T NB` (control that keeps on sending).
+        pub(crate) ignore_abort: bool,
         /// Program being read in (`PRPP` … `T FD`).
         receiving: Option<(String, Vec<u8>)>,
         pub(crate) from_pc: Vec<String>,
@@ -618,6 +620,7 @@ pub(crate) mod tests {
                 min_gap: None,
                 last_request: None,
                 last_seen: 0.0,
+                ignore_abort: false,
                 receiving: None,
                 from_pc: Vec::new(),
                 open: false,
@@ -719,6 +722,9 @@ pub(crate) mod tests {
                 self.last_request = Some(message.clone());
             }
             self.last_seen = now;
+            if message == b"T BD" && self.ignore_abort {
+                message = b"T NB".to_vec();
+            }
             let message = message.as_slice();
             if message == b"T BD" {
                 self.blocks.clear();

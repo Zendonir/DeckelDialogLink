@@ -10,7 +10,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ### Korrigiert (Rust)
 - **Pause vor jedem Auftrag bei DNC extern** (Standard 2 s, unter „Details für die Fehlersuche“ einstellbar). Übrig gebliebene Telegramme werden verworfen.
-- Beginnt die Steuerung eine Ausgabe, die nicht angefordert wurde (z. B. `M RT` auf ein Löschen), beendet DeckelLink sie sofort mit `T BD`, statt sie hängen zu lassen.
+- Beginnt die Steuerung eine Ausgabe, die nicht angefordert wurde (z. B. `M RT` auf ein Löschen), beendet DeckelLink sie sofort mit `T BD`, statt sie hängen zu lassen. Sendet sie trotzdem weiter, nimmt DeckelLink den Rest mit `T NB` ab und verwirft ihn, bis `T FD` kommt.
+- **Knopf „Steuerung freigeben“** (CNC-Dateien, neben „Aktualisieren“): Hängt die Steuerung in einer Übertragung, z. B. weil das Inhaltsverzeichnis Programmdaten zeigt, beendet DeckelLink sie wie oben beschrieben. Am 03.12.2026 musste die Steuerung in diesem Zustand neu gestartet werden. Am Speicher der Steuerung wird dabei nichts verändert.
 
 ## [Rust 0.10.0-alpha.10] – 2026-12-03
 

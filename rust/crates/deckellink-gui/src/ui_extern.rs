@@ -131,6 +131,16 @@ fn cnc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
             if ui.add_enabled(idle, screen_key("⟳ Aktualisieren")).clicked() {
                 act(app, ExternAction::Refresh);
             }
+            if ui
+                .add_enabled(idle, screen_key("Steuerung freigeben"))
+                .on_hover_text(
+                    "Hängt die Steuerung in einer Übertragung (z. B. Verzeichnis zeigt Programmdaten), \
+                     beendet DeckelLink sie mit T BD. Am Speicher der Steuerung wird nichts verändert.",
+                )
+                .clicked()
+            {
+                act(app, ExternAction::Release);
+            }
         });
         ui.separator();
         if !app.ext.cnc_loaded {
