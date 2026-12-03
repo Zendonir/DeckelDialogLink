@@ -52,9 +52,9 @@ pub enum Page {
 
 impl Page {
     pub const ALL: [Page; 13] = [
+        Page::Extern,
         Page::Receive,
         Page::Transfer,
-        Page::Extern,
         Page::Programs,
         Page::Parameters,
         Page::Tools,
@@ -71,7 +71,7 @@ impl Page {
         match self {
             Page::Receive => "Empfangen CNC → PC",
             Page::Transfer => "Senden PC → CNC",
-            Page::Extern => "DNC extern",
+            Page::Extern => "CNC-Dateien (DNC extern)",
             Page::Programs => "Empfangene Dateien",
             Page::Parameters => "Maschinenparameter",
             Page::Tools => "Werkzeuge",
@@ -330,7 +330,7 @@ impl DeckelApp {
             paths,
             store,
             profile,
-            page: Page::Receive,
+            page: Page::Extern,
             log,
             status: (StatusKind::Idle, "Bereit".into()),
             task: None,
@@ -641,7 +641,7 @@ impl DeckelApp {
                     self.log.info(format!("DNC-Empfang beendet ({} Übertragungen)", self.dnc_count));
                 } else if !self.profile.protocol.is_lsv2() {
                     self.message = Some(
-                        "DNC braucht ein LSV2-Profil (an der CNC Gerät 6 DNC: 9600 7E1 LSV2) – unter 7 Einstellungen wählen."
+                        "DNC braucht ein LSV2-Profil (an der CNC Gerät 6 DNC: 9600 7E1 LSV2) – unter 8 Einstellungen wählen."
                             .into(),
                     );
                 } else if !self.busy() {

@@ -1,7 +1,12 @@
-//! Page "DNC extern": the operator switches the control to DNC extern, DeckelLink then
-//! starts single jobs (directory, fetch, send, delete). Every job is started by a click and
-//! confirmed immediately before it runs; sending and deleting need an extra confirmation,
-//! deleting a typed program number and an automatic backup (fetched before `R CL`).
+//! "CNC-Dateien" (DNC extern) – the main page: a file manager with the program memory of the
+//! control on the left and a folder of the PC on the right. The operator works with names and
+//! buttons; DeckelLink turns every action into the jobs of Steuerungshandbuch 3 (directory,
+//! fetch, send, delete) and shows the protocol only on request.
+//!
+//! Reading (directory, fetch) starts with the click. Everything that changes the control
+//! (send, copy, rename, delete, tool table) opens a confirmation first; deleting and
+//! renaming need the typed program number, and the jobs store a backup before anything is
+//! deleted (see [`deckellink_core::transfer::dnc_extern`]).
 
 use std::path::{Path, PathBuf};
 
@@ -9,56 +14,123 @@ use deckellink_core::appdata::{d11_label, AppPaths};
 use deckellink_core::clock::{Clock, SystemClock};
 use deckellink_core::error::UserFacingError;
 use deckellink_core::transfer::dnc::{DncEnd, DncOutput};
-use deckellink_core::transfer::dnc_extern::{check_name, directory_names, run_extern, ExternJob, ExternResult};
+use deckellink_core::transfer::dnc_extern::{
+    check_name, directory_names, run_extern, ExternJob, ExternReport, TOOL_TABLE,
+};
 use deckellink_core::transfer::lsv2::LinkError;
 use deckellink_core::transport::describe;
 
 use crate::app::DeckelApp;
-use crate::logic::Purpose;
+use crate::logic::{LoadedProgram, Purpose};
 use crate::worker::{Outcome, TaskKind};
+
+/// A file in the PC folder.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PcFile {
+    pub path: PathBuf,
+    pub name: String,
+    pub size: u64,
+    pub modified: String,
+    /// Program name from the DIALOG 11 head (`10`, `TT`), if any.
+    pub program: Option<String>,
+}
+
+/// Confirmation of a job that changes the control.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExternDialog {
+    /// Send a PC file as program `to`.
+    Send {
+        path: PathBuf,
+        to: String,
+    },
+    Copy {
+        from: String,
+        to: String,
+    },
+    Rename {
+        from: String,
+        to: String,
+        typed: String,
+    },
+    Delete {
+        name: String,
+        typed: String,
+    },
+    /// Write DeckelLink's tool table into `%TT` (typed `TT`).
+    WriteTools {
+        data: Vec<u8>,
+        typed: String,
+    },
+}
+
+/// Why a job runs (what to do with its result).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobPurpose {
+    Files,
+    /// Read `%TT` for the comparison on the tools page.
+    ToolsRead,
+}
 
 /// State of the page.
 #[derive(Debug, Clone, Default)]
 pub struct ExternState {
-    /// Program name typed by the operator (`10`, `TT`).
-    pub name: String,
-    /// Names found in the last directory.
-    pub names: Vec<String>,
-    /// Directory text as received.
-    pub directory: String,
-    /// Job waiting for the confirmation.
-    pub pending: Option<ExternJob>,
-    /// Typed program number for a delete.
-    pub typed: String,
+    /// Programs in the control (last directory).
+    pub cnc: Vec<String>,
+    pub cnc_loaded: bool,
+    pub selected_cnc: Option<String>,
+    /// PC folder (default: received files).
+    pub pc_dir: Option<PathBuf>,
+    pub pc_files: Vec<PcFile>,
+    pub selected_pc: Option<PathBuf>,
+    /// Viewer: title and text of the last fetched/selected file.
+    pub preview: Option<(String, String)>,
+    /// Directory text as received (shown on request).
+    pub raw_directory: String,
+    /// Steps of the last job (shown on request).
+    pub steps: Vec<String>,
+    pub dialog: Option<ExternDialog>,
     pub status: Option<(bool, String)>,
+    /// `%TT` of the control and comparison rows (tools page).
+    pub tools: Option<(Vec<u8>, Vec<deckellink_core::toolsync::SyncRow>)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExternAction {
-    SetName(String),
-    /// Prepare a job; it runs only after [`ExternAction::Confirm`].
-    Prepare(ExternKind),
+    /// Read the directory of the control.
+    Refresh,
+    SelectCnc(String),
+    SelectPc(PathBuf),
+    /// Fetch a program into the PC folder and show it.
+    Fetch(String),
+    /// Open the confirmation for sending a PC file.
+    AskSend(PathBuf),
+    AskCopy(String),
+    AskRename(String),
+    AskDelete(String),
+    /// Load a PC file on the page "Senden PC → CNC" (DNC lokal, drip feed, simulator).
+    OpenOnSendPage(PathBuf),
+    SetPcDir(PathBuf),
+    RefreshPc,
     Confirm,
     Discard,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ExternKind {
-    Directory,
-    Structure,
-    Fetch,
-    /// The program loaded on the page "Senden PC → CNC".
-    Send,
-    Delete,
+    /// Tools page: read `%TT` and compare.
+    ToolsRead,
+    /// Tools page: take the values of the control into DeckelLink.
+    ToolsTakeOver,
+    /// Tools page: open the confirmation for writing `%TT`.
+    ToolsAskWrite,
 }
 
 /// Result of a job as handed from the worker to the UI.
 #[derive(Debug)]
 pub struct ExternOutcome {
-    pub job: String,
-    pub result: Result<ExternResult, UserFacingError>,
-    /// File the fetched data was stored in.
+    pub job: ExternJob,
+    pub purpose: JobPurpose,
+    pub result: Result<ExternReport, UserFacingError>,
+    /// File a fetched program was stored in.
     pub stored: Option<Result<PathBuf, String>>,
+    /// Directory read after a job that changed the control.
+    pub directory: Option<DncOutput>,
     pub steps: Vec<String>,
 }
 
@@ -69,70 +141,181 @@ fn store_new(dir: &Path, stem: &str, data: &[u8]) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-fn stem_for(name: &str, prefix: &str) -> String {
-    let stamp = SystemClock::default().now().format("%Y%m%d_%H%M%S");
-    format!("{prefix}{}_{stamp}", d11_label(name))
+/// Readable text of NC data for the viewer (control characters shown as `<04>`).
+pub fn readable(data: &[u8]) -> String {
+    let mut out = String::new();
+    for b in data {
+        match *b {
+            b'\r' => {}
+            b'\n' => out.push('\n'),
+            b'\t' => out.push('\t'),
+            b if !(0x20..0x7f).contains(&b) => out.push_str(&format!("<{b:02X}>")),
+            b => out.push(char::from(b)),
+        }
+    }
+    out
+}
+
+/// Program number suggested for a PC file: the head of the file, else digits of the name.
+pub fn suggested_number(path: &Path, data: &[u8]) -> String {
+    if let Some(name) = deckellink_core::nc::d11::program_names(data).first() {
+        if name.bytes().all(|b| b.is_ascii_digit()) {
+            return name.clone();
+        }
+    }
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    stem.split(|c: char| !c.is_ascii_digit()).find(|s| !s.is_empty()).unwrap_or_default().to_string()
+}
+
+fn list_pc(dir: &Path) -> Vec<PcFile> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut files: Vec<PcFile> = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.path().is_file())
+        .filter(|e| {
+            let ext = e.path().extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+            matches!(ext.as_str(), "nc" | "d11" | "txt" | "tap" | "")
+        })
+        .map(|e| {
+            let path = e.path();
+            let meta = e.metadata().ok();
+            let head = std::fs::File::open(&path).ok().and_then(|f| {
+                use std::io::Read;
+                let mut buf = Vec::new();
+                f.take(512).read_to_end(&mut buf).ok().map(|_| buf)
+            });
+            PcFile {
+                name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                size: meta.as_ref().map_or(0, std::fs::Metadata::len),
+                modified: meta
+                    .and_then(|m| m.modified().ok())
+                    .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%d.%m.%Y %H:%M").to_string())
+                    .unwrap_or_default(),
+                program: head.and_then(|h| deckellink_core::nc::d11::program_names(&h).first().cloned()),
+                path,
+            }
+        })
+        .collect();
+    files.sort_by_key(|f| f.name.to_lowercase());
+    files
 }
 
 impl DeckelApp {
+    pub fn pc_dir(&self) -> PathBuf {
+        self.ext.pc_dir.clone().unwrap_or_else(|| self.paths.received.clone())
+    }
+
     pub(crate) fn handle_extern(&mut self, action: ExternAction) {
         match action {
-            ExternAction::SetName(name) => self.ext.name = name.trim().trim_start_matches('%').to_string(),
-            ExternAction::Discard => {
-                self.ext.pending = None;
-                self.ext.typed.clear();
+            ExternAction::Refresh => self.extern_run(ExternJob::Directory, JobPurpose::Files),
+            ExternAction::SelectCnc(name) => self.ext.selected_cnc = Some(name),
+            ExternAction::SelectPc(path) => {
+                self.ext.preview = std::fs::read(&path).ok().map(|d| {
+                    (path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), readable(&d))
+                });
+                self.ext.selected_pc = Some(path);
             }
-            ExternAction::Prepare(kind) => self.extern_prepare(kind),
+            ExternAction::Fetch(name) => match check_name(&name, false) {
+                Ok(()) => self.extern_run(ExternJob::Fetch(name), JobPurpose::Files),
+                Err(err) => self.ext.status = Some((false, err)),
+            },
+            ExternAction::AskSend(path) => {
+                let data = std::fs::read(&path).unwrap_or_default();
+                let to = suggested_number(&path, &data);
+                self.ext.dialog = Some(ExternDialog::Send { path, to });
+            }
+            ExternAction::AskCopy(from) => self.ext.dialog = Some(ExternDialog::Copy { from, to: String::new() }),
+            ExternAction::AskRename(from) => {
+                self.ext.dialog = Some(ExternDialog::Rename { from, to: String::new(), typed: String::new() });
+            }
+            ExternAction::AskDelete(name) => match check_name(&name, true) {
+                Ok(()) => self.ext.dialog = Some(ExternDialog::Delete { name, typed: String::new() }),
+                Err(err) => self.ext.status = Some((false, err)),
+            },
+            ExternAction::OpenOnSendPage(path) => {
+                self.load_file(&path);
+                self.page = crate::app::Page::Transfer;
+            }
+            ExternAction::SetPcDir(dir) => {
+                self.ext.pc_dir = Some(dir);
+                self.refresh_pc();
+            }
+            ExternAction::RefreshPc => self.refresh_pc(),
             ExternAction::Confirm => self.extern_confirm(),
+            ExternAction::Discard => self.ext.dialog = None,
+            ExternAction::ToolsRead => self.extern_run(ExternJob::Fetch(TOOL_TABLE.into()), JobPurpose::ToolsRead),
+            ExternAction::ToolsTakeOver => self.tools_take_over(),
+            ExternAction::ToolsAskWrite => self.tools_ask_write(),
         }
     }
 
-    fn extern_prepare(&mut self, kind: ExternKind) {
-        self.ext.typed.clear();
-        let name = self.ext.name.clone();
-        let job = match kind {
-            ExternKind::Directory => Ok(ExternJob::Directory),
-            ExternKind::Structure => check_name(&name, false).map(|()| ExternJob::Structure(name)),
-            ExternKind::Fetch => check_name(&name, false).map(|()| ExternJob::Fetch(name)),
-            ExternKind::Delete => check_name(&name, true).map(|()| ExternJob::Delete(name)),
-            ExternKind::Send => self.extern_send_job(&name),
-        };
-        match job {
+    pub fn refresh_pc(&mut self) {
+        self.ext.pc_files = list_pc(&self.pc_dir());
+    }
+
+    /// Job of a confirmed dialog, or a German reason why it cannot run.
+    fn dialog_job(&self, dialog: &ExternDialog) -> Result<ExternJob, String> {
+        match dialog {
+            ExternDialog::Send { path, to } => {
+                check_name(to, true)?;
+                let original = std::fs::read(path).map_err(|e| format!("Datei nicht lesbar: {e}"))?;
+                let program = LoadedProgram::new(path.clone(), original, &self.profile, false);
+                let payload = program.payload.ok_or_else(|| {
+                    format!(
+                        "Datei nicht sendefertig: {}",
+                        program.transform_error.unwrap_or_else(|| "Prüffehler".into())
+                    )
+                })?;
+                let (data, _) =
+                    deckellink_core::transfer::dnc_transfer::adapt_program_name(&format!("  %{to}"), &payload.data)?;
+                Ok(ExternJob::Send { name: to.clone(), data })
+            }
+            ExternDialog::Copy { from, to } => {
+                check_name(to, true)?;
+                if self.ext.cnc.iter().any(|n| n == to) {
+                    return Err(format!("%{to} gibt es in der Steuerung schon."));
+                }
+                Ok(ExternJob::Copy { from: from.clone(), to: to.clone() })
+            }
+            ExternDialog::Rename { from, to, typed } => {
+                check_name(to, true)?;
+                if typed.trim() != from.as_str() {
+                    return Err(format!("Zum Bestätigen die alte Nummer {from} eintippen."));
+                }
+                if self.ext.cnc.iter().any(|n| n == to) {
+                    return Err(format!("%{to} gibt es in der Steuerung schon."));
+                }
+                Ok(ExternJob::Rename { from: from.clone(), to: to.clone() })
+            }
+            ExternDialog::Delete { name, typed } => {
+                if typed.trim() != name.as_str() {
+                    return Err(format!("Zum Bestätigen die Nummer {name} eintippen."));
+                }
+                Ok(ExternJob::Delete(name.clone()))
+            }
+            ExternDialog::WriteTools { data, typed } => {
+                if typed.trim() != TOOL_TABLE {
+                    return Err("Zum Bestätigen TT eintippen.".into());
+                }
+                Ok(ExternJob::ReplaceTools { data: data.clone() })
+            }
+        }
+    }
+
+    fn extern_confirm(&mut self) {
+        let Some(dialog) = self.ext.dialog.clone() else { return };
+        match self.dialog_job(&dialog) {
             Ok(job) => {
-                self.ext.pending = Some(job);
-                self.ext.status = None;
+                self.ext.dialog = None;
+                self.extern_run(job, JobPurpose::Files);
             }
             Err(err) => self.ext.status = Some((false, err)),
         }
     }
 
-    /// Send job for the loaded program: name from the field (or the file head), heads of the
-    /// file adapted on a copy (checksums recomputed).
-    fn extern_send_job(&self, name: &str) -> Result<ExternJob, String> {
-        let program = self.program.as_ref().ok_or("Erst auf der Seite „Senden PC → CNC“ eine Datei laden.")?;
-        let data = program
-            .payload
-            .as_ref()
-            .map(|p| p.data.clone())
-            .ok_or("Die geladene Datei ist nicht sendefertig (Prüfung/Aufbereitung).")?;
-        let name = if name.is_empty() {
-            deckellink_core::nc::d11::program_names(&data).first().cloned().unwrap_or_default()
-        } else {
-            name.to_string()
-        };
-        check_name(&name, true)?;
-        let (data, _) = deckellink_core::transfer::dnc_transfer::adapt_program_name(&format!("  %{name}"), &data)?;
-        Ok(ExternJob::Send { name, data })
-    }
-
-    fn extern_confirm(&mut self) {
-        let Some(job) = self.ext.pending.clone() else { return };
-        if let ExternJob::Delete(name) = &job {
-            if self.ext.typed.trim() != name.as_str() {
-                self.ext.status = Some((false, format!("Zum Löschen die Programmnummer {name} eintippen.")));
-                return;
-            }
-        }
+    /// Start `job` in the worker (reading jobs directly, writing ones only from a confirmed
+    /// dialog). After a job that changed the control the directory is read again.
+    fn extern_run(&mut self, job: ExternJob, purpose: JobPurpose) {
         let gate = self.receive_gate();
         if !gate.allowed {
             self.ext.status = Some((false, format!("Nicht möglich: {}", gate.reason_text())));
@@ -145,21 +328,25 @@ impl DeckelApp {
             ));
             return;
         }
-        self.ext.pending = None;
-        self.ext.typed.clear();
         let profile = self.profile.clone();
         let mut transport = self.transport(&profile, Purpose::Receive);
         let paths: AppPaths = self.paths.clone();
-        self.log.info(format!("DNC extern: {} (bestätigt)", job.label()));
+        let target = self.pc_dir();
+        self.ext.status = Some((true, format!("{} …", job.label())));
+        if job.writes() {
+            self.log.info(format!("DNC extern: {} (bestätigt)", job.label()));
+        } else {
+            self.log.info(format!("DNC extern: {}", job.label()));
+        }
         self.spawn(TaskKind::Extern, move |token, sink| {
             let clock = SystemClock::default();
             let mut steps: Vec<String> = Vec::new();
             let backup_dir = paths.backups.join("dnc_extern");
-            let mut store_backup = |o: &DncOutput| {
-                let name = o.ident.trim().trim_start_matches('%').to_string();
-                store_new(&backup_dir, &stem_for(&name, "vor_Loeschen_"), &o.data).map(|p| p.display().to_string())
+            let mut store_backup = |name: &str, data: &[u8]| {
+                let stamp = clock.now().format("%Y%m%d_%H%M%S");
+                store_new(&backup_dir, &format!("{}_{stamp}", d11_label(name)), data).map(|p| p.display().to_string())
             };
-            let result = run_extern(
+            let mut result = run_extern(
                 transport.as_mut(),
                 &profile.protocol,
                 &job,
@@ -169,76 +356,166 @@ impl DeckelApp {
                 &mut |s: String| steps.push(s),
                 &mut store_backup,
             );
+            let mut directory = None;
+            if job.writes() && result.is_ok() {
+                let mut none = |_: &str, _: &[u8]| Err::<String, String>(String::new());
+                let dir = run_extern(
+                    transport.as_mut(),
+                    &profile.protocol,
+                    &ExternJob::Directory,
+                    &clock,
+                    token,
+                    sink,
+                    &mut |s: String| steps.push(s),
+                    &mut none,
+                );
+                directory = dir.ok().and_then(|r| r.data);
+            }
             transport.close();
-            let stored = match (&job, &result) {
-                (ExternJob::Fetch(name), Ok(ExternResult::Data(o))) if o.end == DncEnd::Finished => {
-                    Some(store_new(&paths.received, &stem_for(name, ""), &o.data))
-                }
+            let stored = match (&job, &mut result) {
+                (ExternJob::Fetch(name), Ok(report)) if purpose == JobPurpose::Files => report
+                    .data
+                    .as_ref()
+                    .filter(|o| o.end == DncEnd::Finished)
+                    .map(|o| store_new(&target, &d11_label(name), &o.data)),
                 _ => None,
             };
             let result = result.map_err(|err| match err {
                 LinkError::Cancelled => UserFacingError::new("Abgebrochen."),
                 LinkError::Failed(e) => describe(&e, "DNC extern", &profile.id),
             });
-            Outcome::Extern(Box::new(ExternOutcome { job: job.label(), result, stored, steps }))
+            Outcome::Extern(Box::new(ExternOutcome { job, purpose, result, stored, directory, steps }))
         });
+    }
+
+    fn apply_directory(&mut self, out: &DncOutput) {
+        if out.end != DncEnd::Finished {
+            return;
+        }
+        self.ext.raw_directory = readable(&out.data);
+        self.ext.cnc = directory_names(&out.data);
+        self.ext.cnc_loaded = true;
+        if self.ext.selected_cnc.as_ref().is_some_and(|s| !self.ext.cnc.contains(s)) {
+            self.ext.selected_cnc = None;
+        }
     }
 
     pub(crate) fn extern_finished(&mut self, outcome: ExternOutcome) {
         for step in &outcome.steps {
             self.log.info(format!("DNC extern: {step}"));
         }
-        let (ok, text) = match &outcome.result {
-            Err(err) => (false, format!("{}: {}", outcome.job, err.title)),
-            Ok(ExternResult::Data(o)) => match &o.end {
-                DncEnd::Finished => {
-                    if outcome.job.starts_with("Inhaltsverzeichnis") {
-                        self.ext.directory = String::from_utf8_lossy(&o.data).into_owned();
-                        self.ext.names = directory_names(&o.data);
-                        (true, format!("Inhaltsverzeichnis: {} Einträge erkannt.", self.ext.names.len()))
-                    } else if outcome.job.contains("Programmstruktur") {
-                        self.ext.directory = String::from_utf8_lossy(&o.data).into_owned();
-                        (true, "Programmstruktur empfangen.".into())
-                    } else {
-                        match &outcome.stored {
-                            Some(Ok(path)) => {
-                                let is_tt =
-                                    deckellink_core::nc::d11::program_names(&o.data).first().is_some_and(|n| n == "TT");
-                                if is_tt {
-                                    self.offer_received_tools(path);
-                                }
-                                self.refresh_archive();
-                                (true, format!("{} Bytes gespeichert: {}", o.data.len(), path.display()))
-                            }
-                            Some(Err(err)) => (false, format!("Empfangen, aber nicht gespeichert: {err}")),
-                            None => (false, "Nicht gespeichert.".into()),
-                        }
-                    }
-                }
-                other => (false, format!("{}: CNC meldet {}", outcome.job, end_text(other))),
-            },
-            Ok(ExternResult::Sent(i)) => match &i.end {
-                DncEnd::Finished => (true, format!("{}: {} Bytes übertragen.", outcome.job, i.bytes_sent)),
-                other => (false, format!("{}: CNC meldet {}", outcome.job, end_text(other))),
-            },
-            Ok(ExternResult::Deleted { backup_file, end, .. }) => match end {
-                DncEnd::Finished => (true, format!("{} – Sicherung: {backup_file}", outcome.job)),
-                other => (false, format!("Nicht gelöscht, CNC meldet {} (Sicherung: {backup_file})", end_text(other))),
-            },
-            Ok(ExternResult::NotDeleted { reason, .. }) => (false, reason.clone()),
+        self.ext.steps = outcome.steps.clone();
+        if let Some(dir) = &outcome.directory {
+            self.apply_directory(dir);
+        }
+        let report = match outcome.result {
+            Ok(report) => report,
+            Err(err) => {
+                let text = format!("{}: {}", outcome.job.label(), err.title);
+                self.log.warn(format!("DNC extern: {text}"));
+                self.ext.status = Some((false, text));
+                return;
+            }
         };
-        if ok {
+        let mut text = report.text.clone();
+        if let Some(file) = &report.backup_file {
+            text.push_str(&format!(" Sicherung: {file}"));
+        }
+        match (&outcome.job, &report.data) {
+            (ExternJob::Directory, Some(out)) => {
+                self.apply_directory(out);
+                if report.ok {
+                    text = format!("{} Programme in der Steuerung.", self.ext.cnc.len());
+                }
+            }
+            (ExternJob::Structure(n), Some(out)) => {
+                self.ext.preview = Some((format!("Struktur %{n}"), readable(&out.data)));
+            }
+            (ExternJob::Fetch(n), Some(out)) if report.ok => {
+                self.ext.preview = Some((format!("%{n} (Steuerung)"), readable(&out.data)));
+                if outcome.purpose == JobPurpose::ToolsRead {
+                    self.tools_compare(out.data.clone());
+                    text = "Werkzeugtabelle der Steuerung gelesen – Vergleich unten.".into();
+                } else {
+                    match &outcome.stored {
+                        Some(Ok(path)) => {
+                            text = format!("%{n} geholt: {}", path.display());
+                            self.ext.selected_pc = Some(path.clone());
+                            if n == TOOL_TABLE {
+                                self.offer_received_tools(path);
+                            }
+                        }
+                        Some(Err(err)) => {
+                            text = format!("%{n} geholt, aber nicht gespeichert: {err}");
+                        }
+                        None => {}
+                    }
+                    self.refresh_pc();
+                    self.refresh_archive();
+                }
+            }
+            _ => {}
+        }
+        if report.ok {
             self.log.info(format!("DNC extern: {text}"));
         } else {
             self.log.warn(format!("DNC extern: {text}"));
         }
-        self.ext.status = Some((ok, text));
+        self.ext.status = Some((report.ok, text));
     }
-}
 
-fn end_text(end: &DncEnd) -> String {
-    match end {
-        DncEnd::Finished => "fertig".into(),
-        DncEnd::Aborted(t) | DncEnd::DeclinedInput(t) => format!("„{}“", t.trim()),
+    // ------------------------------------------------------------ tool table sync
+
+    fn tools_compare(&mut self, cnc_file: Vec<u8>) {
+        match deckellink_core::toolsync::compare(&cnc_file, &self.lib.tools, &self.lib.template) {
+            Ok(rows) => self.ext.tools = Some((cnc_file, rows)),
+            Err(err) => {
+                self.ext.tools = Some((cnc_file, Vec::new()));
+                self.ext.status = Some((false, err.0));
+            }
+        }
+    }
+
+    /// Values of the control into DeckelLink's table (new tools added); saved with F4.
+    fn tools_take_over(&mut self) {
+        let Some((file, rows)) = self.ext.tools.clone() else { return };
+        let mut changed = 0;
+        for row in &rows {
+            let Some(cnc) = &row.cnc else { continue };
+            let tool = match self.lib.tools.iter_mut().find(|t| t.number == row.number) {
+                Some(tool) => tool,
+                None => {
+                    self.lib.tools.push(deckellink_core::tooldb::Tool::new(row.number));
+                    match self.lib.tools.last_mut() {
+                        Some(tool) => tool,
+                        None => continue,
+                    }
+                }
+            };
+            if let Some(l) = cnc.length {
+                tool.length = l;
+            }
+            if let Some(r) = cnc.radius.filter(|r| *r > 0.0) {
+                tool.diameter = r * 2.0;
+            }
+            if let Some(name) = &cnc.name {
+                tool.name = name.clone();
+            }
+            changed += 1;
+        }
+        self.lib.tools.sort_by_key(|t| t.number);
+        self.tools_compare(file);
+        self.ext.status = Some((
+            true,
+            format!("{changed} Werkzeug(e) aus der Steuerung übernommen – Werkzeugtabelle mit F4 speichern."),
+        ));
+    }
+
+    fn tools_ask_write(&mut self) {
+        let cnc = self.ext.tools.as_ref().map(|(f, _)| f.clone());
+        match deckellink_core::toolsync::merged_file(cnc.as_deref(), &self.lib.tools, &self.lib.template) {
+            Ok(data) => self.ext.dialog = Some(ExternDialog::WriteTools { data, typed: String::new() }),
+            Err(err) => self.ext.status = Some((false, err.0)),
+        }
     }
 }

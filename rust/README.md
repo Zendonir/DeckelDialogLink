@@ -51,14 +51,15 @@ rust/
 `deckellink` (unter Windows `deckellink.exe`) ist bewusst schlank gehalten (Entscheidung des Benutzers vom 03.12.2026): Daten sauber auslesen und einlesen, Maschinenparameter, Werkzeuge (mit CamCraft), Nachladebetrieb, Grafik-Simulator und Debug-Werkzeuge. Einen Simulationsmodus gibt es nicht mehr – das Programm arbeitet immer mit der eingestellten Schnittstelle.
 
 **Seitentasten:**
-1. **Empfangen CNC → PC** – Startseite. F1 Empfangen, dann an der CNC die Ausgabe auslösen. Jede empfangene Datei wird neu gespeichert (nie überschrieben), die Rohbytes zusätzlich unter `raw/`.
-2. **Senden PC → CNC** (Einlesen / Nachladen an der CNC) – Datei öffnen, prüfen, mit Bestätigung an die Maschine senden; Nachladebetrieb (nur LSV2-Profil) mit Live-Ansicht und Laufzeit.
-3. **Empfangene Dateien** – Empfangsarchiv; jede Datei kann zum Senden geladen werden.
-4. **Maschinenparameter** – Auslesen und Schreiben mit allen Schreibsperren.
-5. **Werkzeuge** – Werkzeugtabelle, Vorlage der Werkzeugdatei (Format nicht verifiziert), Reiter CamCraft.
-6. **Terminal / Debug-Mitschnitt** – Test auswählen (frei, Auslesen über Gerät 6, DNC lokal nur zuhören / mit Quittungen, DNC extern nur zuhören, Einlesen über Gerät 6, Parameter über Gerät 6), Schritte an der CNC befolgen, F1 DEBUG STARTEN, F8 STOPP. Es entstehen `raw/Debug_<Test>_<Zeit>.bin` (Rohdaten), `.log.txt` (Zeitablauf mit Steuerzeichen, erkannten LSV2-Telegrammen, Leitungszuständen, Pausen und Zusammenfassung) und `.hex.txt`. DeckelLink sendet dabei höchstens LSV2-Quittungen (DLE 0/DLE 1) – nie Programme, Befehle oder Anforderungen.
-7. **Einstellungen** – Schnittstelle (COM-Port, TCP, RFC 2217), Profile, Rohdatenprotokoll.
-8. **Protokoll**
+1. **CNC-Dateien (DNC extern)** – Startseite und Hauptbedienung. Links die Programme der Steuerung, rechts ein Ordner des PCs. Holen, Senden, Kopieren, Umbenennen und Löschen per Knopf, Doppelklick oder Rechtsklick; DeckelLink führt das über DNC extern aus (an der CNC „DNC extern“ wählen). Schreibende Aufträge werden vorher bestätigt, Löschen und Umbenennen nur mit eingetippter Nummer und nach gespeicherter Sicherung; nach dem Senden wird zur Kontrolle zurückgelesen.
+2. **Empfangen CNC → PC** – DNC lokal / ohne Protokoll: F1 Empfangen, dann an der CNC die Ausgabe auslösen. Jede empfangene Datei wird neu gespeichert (nie überschrieben), die Rohbytes zusätzlich unter `raw/`.
+3. **Senden PC → CNC** (Einlesen / Nachladen an der CNC) – Datei öffnen, prüfen, mit Bestätigung an die Maschine senden; Nachladebetrieb (nur LSV2-Profil) mit Live-Ansicht und Laufzeit.
+4. **Empfangene Dateien** – Empfangsarchiv; jede Datei kann zum Senden geladen werden.
+5. **Maschinenparameter** – Auslesen und Schreiben mit allen Schreibsperren.
+6. **Werkzeuge** – Werkzeugtabelle, Abgleich mit der Werkzeugtabelle der Steuerung (DNC extern), Vorlage der Werkzeugdatei, Reiter CamCraft.
+7. **Terminal / Debug-Mitschnitt** – Test auswählen (frei, Auslesen über Gerät 6, DNC lokal nur zuhören / mit Quittungen, DNC extern nur zuhören, Einlesen über Gerät 6, Parameter über Gerät 6), Schritte an der CNC befolgen, F1 DEBUG STARTEN, F8 STOPP. Es entstehen `raw/Debug_<Test>_<Zeit>.bin` (Rohdaten), `.log.txt` (Zeitablauf mit Steuerzeichen, erkannten LSV2-Telegrammen, Leitungszuständen, Pausen und Zusammenfassung) und `.hex.txt`. DeckelLink sendet dabei höchstens LSV2-Quittungen (DLE 0/DLE 1) – nie Programme, Befehle oder Anforderungen.
+8. **Einstellungen** – Schnittstelle (COM-Port, TCP, RFC 2217), Profile (Normalbetrieb und Maschinenparameter), Rohdatenprotokoll.
+9. **Protokoll**
 
 **Hilfsfunktionen:** GRAFIK (DIALOG-11-Grafik-Simulator, rein offline), DIAGNOSE (Loopback-Test, Datenformat mitlesen, Diagnosepaket), INBETRIEBN. (Inbetriebnahme-Assistent), HILFE (eingebaute Anleitungen).
 

@@ -37,6 +37,7 @@ Nachladebetriebs nicht in den Energiesparmodus wechseln.";
 
 /// Pages reachable via the numbered keys.
 pub const NAV_PAGES: [Page; 9] = [
+    Page::Extern,
     Page::Receive,
     Page::Transfer,
     Page::Programs,
@@ -45,7 +46,6 @@ pub const NAV_PAGES: [Page; 9] = [
     Page::Terminal,
     Page::Settings,
     Page::Log,
-    Page::Extern,
 ];
 
 /// Auxiliary functions below the page keys (label, page).
@@ -148,16 +148,23 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
             ]
         }
         Page::Extern => {
-            use crate::extern_app::{ExternAction, ExternKind};
-            let k = |label: &str, kind: ExternKind| key(label, Action::Extern(ExternAction::Prepare(kind)), idle);
+            use crate::extern_app::ExternAction as X;
+            let free = idle && app.ext.dialog.is_none();
+            let cnc = app.ext.selected_cnc.clone();
+            let program = cnc.as_deref().is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
+            let pc = app.ext.selected_pc.clone();
+            let with = |label: &str, action: Option<X>, enabled: bool| match action {
+                Some(a) => key(label, Action::Extern(a), enabled),
+                None => key(label, Action::Extern(X::Refresh), false),
+            };
             [
-                k("INHALTS-\nVERZEICHNIS", ExternKind::Directory),
-                k("PROGRAMM\nHOLEN", ExternKind::Fetch),
-                k("DATEI\nSENDEN", ExternKind::Send),
-                k("PROGRAMM\nLÖSCHEN", ExternKind::Delete),
-                k("PROGRAMM-\nSTRUKTUR", ExternKind::Structure),
-                None,
-                None,
+                key("AKTUALI-\nSIEREN", Action::Extern(X::Refresh), free),
+                with("HOLEN\nCNC → PC", cnc.clone().map(X::Fetch), free),
+                with("SENDEN\nPC → CNC", pc.map(X::AskSend), free),
+                with("KOPIEREN", cnc.clone().map(X::AskCopy), free && program),
+                with("UMBE-\nNENNEN", cnc.clone().map(X::AskRename), free && program),
+                with("LÖSCHEN", cnc.map(X::AskDelete), free && program),
+                key("WERK-\nZEUGE", Action::Navigate(Page::Tools), true),
                 cancel,
             ]
         }
@@ -553,7 +560,7 @@ fn header(app: &mut DeckelApp, ui: &mut Ui) {
 fn connection_badge(app: &DeckelApp, ui: &mut Ui) {
     let port = app.port_label();
     let (fill, title, detail) = if port.trim().is_empty() {
-        (ORANGE, "KEINE SCHNITTSTELLE".to_string(), "unter 7 Einstellungen wählen".to_string())
+        (ORANGE, "KEINE SCHNITTSTELLE".to_string(), "unter 8 Einstellungen wählen".to_string())
     } else {
         (Color32::from_rgb(0x2f, 0x6f, 0x3a), format!("SCHNITTSTELLE {port}"), app.profile.serial.frame())
     };
@@ -989,7 +996,7 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
     let param_profile = app.param_profile();
     ui.label(
         RichText::new(format!(
-            "Profil für Parameter: {} ({}) – änderbar unter 7 Einstellungen",
+            "Profil für Parameter: {} ({}) – änderbar unter 8 Einstellungen",
             param_profile.display_name,
             param_profile.serial.summary()
         ))
@@ -1148,7 +1155,7 @@ fn debug_box(app: &mut DeckelApp, ui: &mut Ui, capturing: bool) {
         );
         if test.needs_lsv2() && !app.profile.protocol.is_lsv2() {
             message(ui, Tone::Warn, "LSV2-Profil nötig", |ui| {
-                ui.label("Unter 7 Einstellungen das Profil „DIALOG 11 – DNC/LSV2 9600 7E1 (Gerät 6)“ wählen.");
+                ui.label("Unter 8 Einstellungen das Profil „DIALOG 11 – DNC/LSV2 9600 7E1 (Gerät 6)“ wählen.");
             });
         }
         for (i, step) in test.steps.iter().enumerate() {

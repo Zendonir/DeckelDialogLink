@@ -41,10 +41,14 @@ Mit einem LSV2-Profil arbeitet DeckelLink nach dem DNC-Protokoll des Steuerungsh
 
 ### DNC extern (seit 0.10.0-alpha.9, Entscheidung des Benutzers vom 03.12.2026)
 
-Wählt der Bediener an der CNC „DNC extern“, kann DeckelLink auf der Seite **DNC extern** einzelne Aufträge auslösen – ausschließlich die vier Datenaufträge des Steuerungshandbuchs 3: Inhaltsverzeichnis holen (`PTCD`/`PTPD`), Programm holen (`PTPP`), Programm senden (`PRPP`), Programm löschen (`R CL`). Einen Start- oder Steuerbefehl gibt es dort nicht, und DeckelLink sendet keinen.
+Wählt der Bediener an der CNC „DNC extern“, kann DeckelLink auf der Seite **CNC-Dateien** (Startseite) einzelne Aufträge auslösen – ausschließlich die vier Datenaufträge des Steuerungshandbuchs 3: Inhaltsverzeichnis holen (`PTCD`/`PTPD`), Programm holen (`PTPP`), Programm senden (`PRPP`), Programm löschen (`R CL`). Einen Start- oder Steuerbefehl gibt es dort nicht, und DeckelLink sendet keinen.
 - Jeder Auftrag wird einzeln ausgelöst und unmittelbar davor bestätigt.
 - Senden: nur die auf der Seite „Senden PC → CNC“ geladene Datei, nur Programmnummern. Die Steuerung überschreibt laut Handbuch kein vorhandenes Programm.
 - Löschen: nur einzelne Programmnummern, Bestätigung durch Eintippen der Nummer. DeckelLink holt das Programm vorher und speichert es als Sicherung (`backups/dnc_extern/`); nur wenn die Sicherung vollständig gespeichert ist, folgt der Löschauftrag.
+- Lesen (Inhaltsverzeichnis, Programm holen) startet per Klick; alles, was die Steuerung verändert, öffnet vorher eine Bestätigung.
+- Kopieren: holen (Sicherung) → Kopf und Prüfsummen auf die neue Nummer anpassen → senden → zurücklesen und vergleichen.
+- Umbenennen: wie Kopieren; die alte Nummer wird erst gelöscht, wenn die neue zurückgelesen identisch ist. Bestätigung durch Eintippen der alten Nummer.
+- Werkzeugtabelle (Seite Werkzeuge → Abgleich mit der Steuerung): „In CNC schreiben“ nur nach Eintippen von TT. Ablauf: `%TT` sichern → senden; lehnt die Steuerung ab (vorhanden), alte Tabelle löschen und erneut senden; wird die neue nicht angenommen, schreibt DeckelLink die Sicherung zurück. Danach zurücklesen und vergleichen. In der Datei ändert DeckelLink nur R, L und den Namen bekannter Werkzeuge; alle anderen Angaben der Steuerung bleiben, wie sie sind.
 - Maschinenparameter werden nie über DNC extern gelesen oder geändert (Kennungen mit `MP` werden abgelehnt).
 
 ## Nachladebetrieb (LSV2)
@@ -74,4 +78,4 @@ Die Prüfung und Freigabe jedes Programms an der Maschine, die Einhaltung der Be
 
 ## Debug-Mitschnitt (Rust, ab 0.10.0-alpha.3)
 
-Der Debug-Mitschnitt auf Seite 6 dient nur der Inbetriebnahme. In den Tests „nur zuhören“ sendet DeckelLink nichts. In den Tests „mit Quittungen“ sendet DeckelLink ausschließlich die LSV2-Verbindungsquittungen `DLE 0` (auf `ENQ`) und abwechselnd `DLE 1`/`DLE 0` (auf ein empfangenes Telegramm) – niemals Programme, Telegramme mit Text, `ENQ`, Befehle oder Anforderungen. Auch im Test „DNC extern“ gibt es keinen Zugriff auf den Programmspeicher der Steuerung; es wird nur aufgezeichnet, was die CNC von sich aus sendet.
+Der Debug-Mitschnitt auf Seite 7 (Terminal / Mitschnitt) dient nur der Inbetriebnahme. In den Tests „nur zuhören“ sendet DeckelLink nichts. In den Tests „mit Quittungen“ sendet DeckelLink ausschließlich die LSV2-Verbindungsquittungen `DLE 0` (auf `ENQ`) und abwechselnd `DLE 1`/`DLE 0` (auf ein empfangenes Telegramm) – niemals Programme, Telegramme mit Text, `ENQ`, Befehle oder Anforderungen. Auch im Test „DNC extern“ gibt es keinen Zugriff auf den Programmspeicher der Steuerung; es wird nur aufgezeichnet, was die CNC von sich aus sendet.

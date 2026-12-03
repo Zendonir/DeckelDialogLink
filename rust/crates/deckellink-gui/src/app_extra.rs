@@ -249,7 +249,7 @@ impl DeckelApp {
         let test = crate::debug_tests::get(self.debug_test);
         if test.needs_lsv2() && !self.profile.protocol.is_lsv2() {
             self.message = Some(format!(
-                "'{}' sendet LSV2-Quittungen und braucht ein LSV2-Profil (Gerät 6 DNC: 9600 7E1 LSV2) – unter 7 \
+                "'{}' sendet LSV2-Quittungen und braucht ein LSV2-Profil (Gerät 6 DNC: 9600 7E1 LSV2) – unter 8 \
                  Einstellungen wählen.",
                 test.title
             ));

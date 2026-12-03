@@ -17,7 +17,7 @@ Liste links, Eingabemaske rechts: T-Nummer (bis 99999, z. B. TT11641), Bezeichnu
 Empfohlener Weg:
 
 1. An der Steuerung die Werkzeugdatei ausgeben (Daten-Transfer), in DeckelLink auf Seite *1 Auslesen* aufnehmen.
-2. Die Datei liegt danach unter *3 Empfangene Dateien* (zusätzlich die Rohbytes unter `raw/`).
+2. Die Datei liegt danach unter *4 Empfangene Dateien* (zusätzlich die Rohbytes unter `raw/`).
 3. Diese Datei kann später **unverändert** zurückgesendet werden.
 
 Optional kann unter *Werkzeuge* eine **Vorlage** (Kopfzeilen, eine Zeile je Werkzeug, Schlusszeilen; Platzhalter `{T} {NAME} {R} {D} {L} {Z} {F} {S} {TYP}`) hinterlegt werden – nur nach dem Muster einer echten, von der Steuerung ausgegebenen Datei. Daraus erzeugte Dateien sind als „Vorlage (nicht verifiziert)“ gekennzeichnet.

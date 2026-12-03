@@ -47,6 +47,9 @@ Erste Punkte wurden am 2026-12-03 an einer FP2A abgelesen bzw. beim Auslesen beo
 | 41 | DNC extern: Format des Inhaltsverzeichnisses (`R CD`) und der Programmstruktur (`R PD`) | unbekannt, Text wird unverändert angezeigt, `%`-Namen werden herausgesucht | – | offen |
 | 42 | DNC extern: Antwort auf Löschen (`M OK` / `R CLF`) | laut Handbuch | – | offen |
 | 43 | Programmnummer beim Einlesen an Anforderung anpassen (`%10` → `%99`, Prüfsummen neu) | Kopfzeilen + Prüfsummen geändert, Original unverändert | – | offen |
+| 44 | DNC extern: Kontrolle durch Zurücklesen – Vergleich ohne führende/folgende Zeilenenden und ohne Endezeichen 0x04 | gleich = identisch | `dnc_extern::core_content` | offen |
+| 45 | DNC extern: Darf beim Senden das von der Steuerung ausgegebene Endezeichen 0x04 mitgesendet werden (Kopieren sendet die Datei, wie sie geholt wurde)? | wird mitgesendet | – | offen |
+| 46 | Werkzeugtabelle `%TT`: Bedeutung von `I/M:M` und `S0`; nimmt die Steuerung eine geänderte Tabelle an? | Felder bleiben unverändert, nur R, L, Name | `toolsync::merged_file` | offen |
 | 40 | Gleiche Schnittstellenparameter/Protokoll wie für NC-Programme? | ja (gleiches Profil) | `serial.*`, `protocol.*` | offen |
 | 44 | Format der Werkzeugdatei der DIALOG 11 (Ein-/Ausgabe über Daten-Transfer) | unbekannt – nur unverändertes Zurücksenden empfangener Dateien bzw. Vorlage (unverifiziert) | Vorlage in der Werkzeugverwaltung | offen |
 | 42 | Prüfsummenverfahren der Parametergruppen | unbekannt – wird nie berechnet; geänderte Gruppe mit alter Prüfsumme wird nicht geschrieben | – | offen |

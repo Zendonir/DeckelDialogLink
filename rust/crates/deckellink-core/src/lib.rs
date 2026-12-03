@@ -31,5 +31,6 @@ pub mod sim;
 pub mod storage;
 pub mod tooldb;
 pub mod toolmodel;
+pub mod toolsync;
 pub mod transfer;
 pub mod transport;

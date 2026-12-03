@@ -1,130 +1,316 @@
-//! Page "DNC extern" (see [`crate::extern_app`]).
+//! Page "CNC-Dateien" (DNC extern): file manager, control left, PC right (see
+//! [`crate::extern_app`]).
 
 use egui::{RichText, ScrollArea, Ui};
 
-use deckellink_core::transfer::dnc_extern::ExternJob;
+use deckellink_core::appdata::d11_label;
 
 use crate::app::{Action, DeckelApp};
-use crate::extern_app::{ExternAction, ExternKind};
-use crate::theme::{message, screen_box, screen_key, Tone, CYAN, DIM, GREEN, ORANGE, RED};
+use crate::extern_app::{ExternAction, ExternDialog};
+use crate::theme::{message, screen_box, screen_key, Tone, CYAN, DIM, GREEN, ORANGE, RED, TEXT, YELLOW};
 
 fn act(app: &mut DeckelApp, action: ExternAction) {
     app.push(Action::Extern(action));
 }
 
-pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
-    screen_box(ui, "Bedienung an der DIALOG 11", |ui| {
-        ui.label(
-            "An der CNC DNC-Betrieb „DNC extern“ wählen (Gerät 6, LSV2 9600 7E1). Die Steuerung wartet dann auf \
-             Aufträge des PCs. Hier jeden Auftrag einzeln auslösen und bestätigen.",
-        );
-        ui.label(
-            RichText::new(
-                "Laut Steuerungshandbuch 3 gibt es nur Datenaufträge: Inhaltsverzeichnis, Programm holen, Programm \
-                 senden, Programm löschen. DeckelLink startet nie ein Programm. Maschinenparameter werden nie über \
-                 DNC extern gelesen oder geändert. Kennung „  %10“ (zwei Leerzeichen) wie bei DNC lokal – an der FP2A \
-                 noch nicht geprüft.",
-            )
-            .color(DIM),
-        );
-        if !app.profile.protocol.is_lsv2() {
-            message(ui, Tone::Warn, "Kein LSV2-Profil", |ui| {
-                ui.label("Unter Einstellungen das Profil „DIALOG 11 – DNC/LSV2 9600 7E1 (Gerät 6)“ wählen.");
-            });
-        }
-    });
-    if let Some((ok, text)) = app.ext.status.clone() {
-        message(ui, if ok { Tone::Ok } else { Tone::Error }, if ok { "Erledigt" } else { "Hinweis" }, |ui| {
-            ui.label(text);
-        });
-    }
-    let idle = !app.busy();
-    screen_box(ui, "Auftrag", |ui| {
-        ui.horizontal(|ui| {
-            ui.label("Programm %");
-            let mut name = app.ext.name.clone();
-            if ui.add(egui::TextEdit::singleline(&mut name).desired_width(120.0).hint_text("10 oder TT")).changed() {
-                act(app, ExternAction::SetName(name));
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            for (label, kind) in [
-                ("F1 Inhaltsverzeichnis", ExternKind::Directory),
-                ("F2 Programm holen", ExternKind::Fetch),
-                ("F3 Geladene Datei senden", ExternKind::Send),
-                ("F4 Programm löschen", ExternKind::Delete),
-                ("F5 Programmstruktur", ExternKind::Structure),
-            ] {
-                if ui.add_enabled(idle, screen_key(label)).clicked() {
-                    act(app, ExternAction::Prepare(kind));
-                }
-            }
-        });
-        if let Some(program) = &app.program {
-            ui.label(
-                RichText::new(format!("Geladene Datei (Seite „Senden PC → CNC“): {}", program.path.display()))
-                    .color(DIM),
-            );
-        }
-    });
-    if let Some(job) = app.ext.pending.clone() {
-        confirm_box(app, ui, &job);
-    }
-    if !app.ext.names.is_empty() {
-        screen_box(ui, "Programme in der Steuerung", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                for name in app.ext.names.clone() {
-                    let selected = app.ext.name == name;
-                    if ui.selectable_label(selected, RichText::new(format!("%{name}")).monospace()).clicked() {
-                        act(app, ExternAction::SetName(name));
-                    }
-                }
-            });
-        });
-    }
-    if !app.ext.directory.is_empty() {
-        screen_box(ui, "Empfangener Text (unverändert)", |ui| {
-            ScrollArea::vertical().id_salt("ext-dir").max_height(240.0).show(ui, |ui| {
-                ui.label(RichText::new(app.ext.directory.clone()).monospace().color(CYAN));
-            });
-        });
-    }
+fn label_of(name: &str) -> String {
+    d11_label(name).replace('_', " ")
 }
 
-fn confirm_box(app: &mut DeckelApp, ui: &mut Ui, job: &ExternJob) {
-    let (tone, title, text) = match job {
-        ExternJob::Send { name, data } => (
-            Tone::Warn,
-            "Senden bestätigen",
-            format!(
-                "Die geladene Datei wird als %{name} in die Steuerung übertragen ({} Bytes). Dateiköpfe werden auf \
-                 %{name} angepasst, die Originaldatei bleibt unverändert. Ist %{name} schon vorhanden, lehnt die \
-                 Steuerung ab (kein Überschreiben).",
-                data.len()
-            ),
-        ),
-        ExternJob::Delete(name) => (
-            Tone::Error,
-            "LÖSCHEN in der Steuerung",
-            format!(
-                "%{name} wird zuerst geholt und als Sicherung gespeichert. Nur wenn die Sicherung vollständig \
-                 gespeichert ist, sendet DeckelLink den Löschauftrag. Zum Bestätigen {name} eintippen."
-            ),
-        ),
-        other => (Tone::Info, "Auftrag bestätigen", format!("{} – jetzt ausführen?", other.label())),
+pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
+    if app.ext.pc_files.is_empty() && app.ext.pc_dir.is_none() {
+        app.refresh_pc();
+        app.ext.pc_dir = Some(app.pc_dir());
+    }
+    if !app.profile.protocol.is_lsv2() {
+        message(ui, Tone::Warn, "Kein LSV2-Profil", |ui| {
+            ui.label("Unter Einstellungen das Profil „DIALOG 11 – DNC/LSV2 9600 7E1 (Gerät 6)“ wählen.");
+        });
+    }
+    if app.ext.dialog.is_some() {
+        dialog(app, ui);
+    }
+    if let Some((ok, text)) = app.ext.status.clone() {
+        let busy = app.busy();
+        message(
+            ui,
+            if busy {
+                Tone::Info
+            } else if ok {
+                Tone::Ok
+            } else {
+                Tone::Error
+            },
+            if busy {
+                "Läuft"
+            } else if ok {
+                "Erledigt"
+            } else {
+                "Hinweis"
+            },
+            |ui| {
+                ui.label(text);
+            },
+        );
+    }
+    let idle = !app.busy() && app.ext.dialog.is_none();
+    ui.columns(2, |cols| {
+        if let [left, right] = cols {
+            cnc_panel(app, left, idle);
+            pc_panel(app, right, idle);
+        }
+    });
+    if let Some((title, text)) = app.ext.preview.clone() {
+        screen_box(ui, &format!("Ansicht: {title}"), |ui| {
+            ScrollArea::vertical().id_salt("ext-preview").max_height(320.0).show(ui, |ui| {
+                ui.label(RichText::new(text).monospace().color(TEXT));
+            });
+        });
+    }
+    egui::CollapsingHeader::new("Details für die Fehlersuche").id_salt("ext-debug").show(ui, |ui| {
+        ui.label(RichText::new("Schritte des letzten Auftrags:").color(DIM));
+        for step in &app.ext.steps {
+            ui.label(RichText::new(step).monospace().color(DIM));
+        }
+        if !app.ext.raw_directory.is_empty() {
+            ui.label(RichText::new("Inhaltsverzeichnis wie empfangen:").color(DIM));
+            ui.label(RichText::new(app.ext.raw_directory.clone()).monospace().color(CYAN));
+        }
+    });
+}
+
+fn cnc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
+    screen_box(ui, "Steuerung (DNC extern)", |ui| {
+        ui.label(
+            RichText::new("An der CNC den DNC-Betrieb „DNC extern“ wählen (Gerät 6). Doppelklick = holen und ansehen.")
+                .color(DIM),
+        );
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(idle, screen_key("⟳ Aktualisieren")).clicked() {
+                act(app, ExternAction::Refresh);
+            }
+        });
+        ui.separator();
+        if !app.ext.cnc_loaded {
+            ui.label(RichText::new("Noch nicht gelesen – „Aktualisieren“ drücken.").color(DIM));
+        }
+        ScrollArea::vertical().id_salt("ext-cnc").max_height(380.0).show(ui, |ui| {
+            for name in app.ext.cnc.clone() {
+                let selected = app.ext.selected_cnc.as_deref() == Some(name.as_str());
+                let icon = if name == "TT" { "🔧" } else { "📄" };
+                let text = RichText::new(format!("{icon}  %{name}   {}", label_of(&name))).monospace();
+                let row = ui.selectable_label(selected, text);
+                if row.clicked() {
+                    act(app, ExternAction::SelectCnc(name.clone()));
+                }
+                if row.double_clicked() && idle {
+                    act(app, ExternAction::Fetch(name.clone()));
+                }
+                row.context_menu(|ui| {
+                    if ui.add_enabled(idle, egui::Button::new("Holen → PC")).clicked() {
+                        act(app, ExternAction::Fetch(name.clone()));
+                        ui.close();
+                    }
+                    let program = name.bytes().all(|b| b.is_ascii_digit());
+                    if ui.add_enabled(idle && program, egui::Button::new("Kopieren …")).clicked() {
+                        act(app, ExternAction::AskCopy(name.clone()));
+                        ui.close();
+                    }
+                    if ui.add_enabled(idle && program, egui::Button::new("Umbenennen …")).clicked() {
+                        act(app, ExternAction::AskRename(name.clone()));
+                        ui.close();
+                    }
+                    if ui
+                        .add_enabled(idle && program, egui::Button::new(RichText::new("Löschen …").color(RED)))
+                        .clicked()
+                    {
+                        act(app, ExternAction::AskDelete(name.clone()));
+                        ui.close();
+                    }
+                });
+            }
+        });
+        ui.separator();
+        let selected = app.ext.selected_cnc.clone();
+        let program = selected.as_deref().is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(idle && selected.is_some(), screen_key("Holen → PC")).clicked() {
+                if let Some(n) = selected.clone() {
+                    act(app, ExternAction::Fetch(n));
+                }
+            }
+            if ui.add_enabled(idle && program, screen_key("Kopieren")).clicked() {
+                if let Some(n) = selected.clone() {
+                    act(app, ExternAction::AskCopy(n));
+                }
+            }
+            if ui.add_enabled(idle && program, screen_key("Umbenennen")).clicked() {
+                if let Some(n) = selected.clone() {
+                    act(app, ExternAction::AskRename(n));
+                }
+            }
+            if ui.add_enabled(idle && program, screen_key("Löschen")).clicked() {
+                if let Some(n) = selected.clone() {
+                    act(app, ExternAction::AskDelete(n));
+                }
+            }
+        });
+    });
+}
+
+fn pc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
+    screen_box(ui, "PC", |ui| {
+        ui.label(RichText::new(app.pc_dir().display().to_string()).monospace().color(DIM));
+        ui.horizontal_wrapped(|ui| {
+            if ui.add(screen_key("Ordner …")).clicked() {
+                if let Some(dir) = rfd::FileDialog::new().set_directory(app.pc_dir()).pick_folder() {
+                    act(app, ExternAction::SetPcDir(dir));
+                }
+            }
+            if ui.add(screen_key("⟳")).clicked() {
+                act(app, ExternAction::RefreshPc);
+            }
+        });
+        ui.separator();
+        ScrollArea::vertical().id_salt("ext-pc").max_height(380.0).show(ui, |ui| {
+            if app.ext.pc_files.is_empty() {
+                ui.label(RichText::new("Keine NC-Dateien in diesem Ordner.").color(DIM));
+            }
+            for file in app.ext.pc_files.clone() {
+                let selected = app.ext.selected_pc.as_ref() == Some(&file.path);
+                let program = file.program.as_ref().map(|p| format!("  %{p}")).unwrap_or_default();
+                let text = RichText::new(format!("🗎  {}{program}   {} B   {}", file.name, file.size, file.modified))
+                    .monospace();
+                let row = ui.selectable_label(selected, text);
+                if row.clicked() {
+                    act(app, ExternAction::SelectPc(file.path.clone()));
+                }
+                if row.double_clicked() && idle {
+                    act(app, ExternAction::AskSend(file.path.clone()));
+                }
+                row.context_menu(|ui| {
+                    if ui.add_enabled(idle, egui::Button::new("← An Steuerung senden …")).clicked() {
+                        act(app, ExternAction::AskSend(file.path.clone()));
+                        ui.close();
+                    }
+                    if ui.add_enabled(idle, egui::Button::new("Auf Seite „Senden PC → CNC“ öffnen")).clicked() {
+                        act(app, ExternAction::OpenOnSendPage(file.path.clone()));
+                        ui.close();
+                    }
+                });
+            }
+        });
+        ui.separator();
+        let selected = app.ext.selected_pc.clone();
+        ui.horizontal_wrapped(|ui| {
+            if ui.add_enabled(idle && selected.is_some(), screen_key("← An Steuerung senden")).clicked() {
+                if let Some(p) = selected.clone() {
+                    act(app, ExternAction::AskSend(p));
+                }
+            }
+            if ui.add_enabled(idle && selected.is_some(), screen_key("Öffnen (Prüfen / Simulieren)")).clicked() {
+                if let Some(p) = selected.clone() {
+                    act(app, ExternAction::OpenOnSendPage(p));
+                }
+            }
+        });
+    });
+}
+
+pub fn dialog(app: &mut DeckelApp, ui: &mut Ui) {
+    let Some(mut dialog) = app.ext.dialog.clone() else { return };
+    let existing = app.ext.cnc.clone();
+    let (tone, title) = match &dialog {
+        ExternDialog::Send { .. } => (Tone::Warn, "An die Steuerung senden"),
+        ExternDialog::Copy { .. } => (Tone::Warn, "In der Steuerung kopieren"),
+        ExternDialog::Rename { .. } => (Tone::Error, "In der Steuerung umbenennen"),
+        ExternDialog::Delete { .. } => (Tone::Error, "In der Steuerung LÖSCHEN"),
+        ExternDialog::WriteTools { .. } => (Tone::Error, "Werkzeugtabelle in die Steuerung schreiben"),
     };
     message(ui, tone, title, |ui| {
-        ui.label(text);
-        if matches!(job, ExternJob::Delete(_)) {
-            ui.add(egui::TextEdit::singleline(&mut app.ext.typed).desired_width(120.0).hint_text("Programmnummer"));
+        match &mut dialog {
+            ExternDialog::Send { path, to } => {
+                ui.label(format!("Datei: {}", path.display()));
+                ui.horizontal(|ui| {
+                    ui.label("als Programm %");
+                    ui.add(egui::TextEdit::singleline(to).desired_width(90.0));
+                });
+                if existing.iter().any(|n| n == to.as_str()) {
+                    ui.label(
+                        RichText::new(format!(
+                            "%{to} gibt es schon – die Steuerung überschreibt nicht. Andere Nummer wählen oder %{to} \
+                             vorher löschen/umbenennen."
+                        ))
+                        .color(ORANGE),
+                    );
+                }
+                ui.label(
+                    RichText::new(
+                        "Die Datei wird geprüft und aufbereitet; Programmkopf und Prüfsummen werden an die Nummer \
+                         angepasst. Die Originaldatei bleibt unverändert.",
+                    )
+                    .color(DIM),
+                );
+            }
+            ExternDialog::Copy { from, to } => {
+                ui.horizontal(|ui| {
+                    ui.label(format!("%{from} kopieren nach %"));
+                    ui.add(egui::TextEdit::singleline(to).desired_width(90.0));
+                });
+                ui.label(
+                    RichText::new("DeckelLink holt das Programm, sendet es unter der neuen Nummer und liest es zur Kontrolle zurück.")
+                        .color(DIM),
+                );
+            }
+            ExternDialog::Rename { from, to, typed } => {
+                ui.horizontal(|ui| {
+                    ui.label(format!("%{from} umbenennen in %"));
+                    ui.add(egui::TextEdit::singleline(to).desired_width(90.0));
+                });
+                ui.label(
+                    "Ablauf: Sicherung holen und speichern → unter neuer Nummer senden → zurücklesen und vergleichen → \
+                     erst dann die alte Nummer löschen.",
+                );
+                ui.horizontal(|ui| {
+                    ui.label(format!("Zum Bestätigen {from} eintippen:"));
+                    ui.add(egui::TextEdit::singleline(typed).desired_width(90.0));
+                });
+            }
+            ExternDialog::Delete { name, typed } => {
+                ui.label(format!(
+                    "%{name} wird zuerst geholt und als Sicherung gespeichert (Ordner backups/dnc_extern). Nur wenn \
+                     die Sicherung vollständig ist, wird gelöscht."
+                ));
+                ui.horizontal(|ui| {
+                    ui.label(format!("Zum Bestätigen {name} eintippen:"));
+                    ui.add(egui::TextEdit::singleline(typed).desired_width(90.0));
+                });
+            }
+            ExternDialog::WriteTools { data, typed } => {
+                ui.label(
+                    "Die Werkzeugdaten der Steuerung (Längen, Radien) werden durch die Werte von DeckelLink ersetzt. \
+                     Ablauf: %TT sichern → alte Tabelle löschen → neue senden → zurücklesen und vergleichen. Wird die \
+                     neue Tabelle nicht angenommen, schreibt DeckelLink die Sicherung zurück.",
+                );
+                ui.label(RichText::new("Werte vor der Bearbeitung an der Maschine kontrollieren!").color(RED));
+                egui::CollapsingHeader::new("Neue Werkzeugtabelle ansehen").id_salt("tt-new").show(ui, |ui| {
+                    ui.label(RichText::new(crate::extern_app::readable(data)).monospace().color(CYAN));
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Zum Bestätigen TT eintippen:");
+                    ui.add(egui::TextEdit::singleline(typed).desired_width(90.0));
+                });
+            }
         }
         ui.horizontal(|ui| {
-            let label = match job {
-                ExternJob::Delete(_) => RichText::new("Sichern und löschen").color(RED),
-                ExternJob::Send { .. } => RichText::new("Jetzt senden").color(ORANGE),
-                _ => RichText::new("Ausführen").color(GREEN),
+            let (text, color) = match &dialog {
+                ExternDialog::Delete { .. } => ("Sichern und löschen", RED),
+                ExternDialog::Rename { .. } => ("Umbenennen", RED),
+                ExternDialog::WriteTools { .. } => ("Werkzeugtabelle schreiben", RED),
+                ExternDialog::Send { .. } => ("Jetzt senden", ORANGE),
+                ExternDialog::Copy { .. } => ("Kopieren", GREEN),
             };
-            if ui.button(label).clicked() {
+            if ui.button(RichText::new(text).color(color)).clicked() {
                 act(app, ExternAction::Confirm);
             }
             if ui.button("Abbrechen").clicked() {
@@ -132,4 +318,84 @@ fn confirm_box(app: &mut DeckelApp, ui: &mut Ui, job: &ExternJob) {
             }
         });
     });
+    // keep what the operator typed
+    if app.ext.dialog.is_some() {
+        app.ext.dialog = Some(dialog);
+    }
+}
+
+/// Tools page: comparison with the tool table `%TT` of the control (DNC extern).
+pub fn tools_sync_box(app: &mut DeckelApp, ui: &mut Ui) {
+    use deckellink_core::toolsync::SyncState;
+    if matches!(app.ext.dialog, Some(ExternDialog::WriteTools { .. })) {
+        dialog(app, ui);
+    }
+    egui::CollapsingHeader::new(RichText::new("Abgleich mit der Steuerung (DNC extern)").color(YELLOW))
+        .id_salt("tools-sync")
+        .default_open(app.ext.tools.is_some())
+        .show(ui, |ui| {
+            let idle = !app.busy() && app.ext.dialog.is_none();
+            ui.label(
+                RichText::new(
+                    "An der CNC „DNC extern“ wählen. „Von CNC lesen“ holt die Werkzeugtabelle %TT und vergleicht sie \
+                     mit DeckelLink. Übernehmen ändert nur DeckelLink (danach F4 speichern); „In CNC schreiben“ \
+                     ersetzt %TT in der Steuerung (mit Sicherung, Bestätigung und Kontrolle).",
+                )
+                .color(DIM),
+            );
+            if let Some((ok, text)) = app.ext.status.clone() {
+                ui.label(RichText::new(text).color(if ok { GREEN } else { ORANGE }));
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(idle, screen_key("Von CNC lesen")).clicked() {
+                    act(app, ExternAction::ToolsRead);
+                }
+                let has = app.ext.tools.is_some();
+                if ui.add_enabled(idle && has, screen_key("CNC → DeckelLink übernehmen")).clicked() {
+                    act(app, ExternAction::ToolsTakeOver);
+                }
+                if ui
+                    .add_enabled(idle && !app.lib.tools.is_empty(), screen_key("DeckelLink → in CNC schreiben …"))
+                    .clicked()
+                {
+                    act(app, ExternAction::ToolsAskWrite);
+                }
+            });
+            let Some((_, rows)) = app.ext.tools.clone() else { return };
+            egui::Grid::new("tools-sync-grid").num_columns(4).striped(true).spacing([16.0, 3.0]).show(ui, |ui| {
+                for title in ["T", "Steuerung", "DeckelLink", "Abgleich"] {
+                    ui.label(RichText::new(title).monospace().color(YELLOW));
+                }
+                ui.end_row();
+                for row in &rows {
+                    ui.label(RichText::new(row.number.to_string()).monospace().color(TEXT));
+                    let cnc = row.cnc.as_ref().map_or("–".to_string(), |c| {
+                        format!(
+                            "R{} L{} {}",
+                            c.radius.map_or("?".into(), deckellink_core::tooldb::fmt_number),
+                            c.length.map_or("?".into(), deckellink_core::tooldb::fmt_number),
+                            c.name.clone().unwrap_or_default()
+                        )
+                    });
+                    let pc = row.pc.as_ref().map_or("–".to_string(), |t| {
+                        format!(
+                            "R{} L{} {}",
+                            deckellink_core::tooldb::fmt_number(t.radius()),
+                            deckellink_core::tooldb::fmt_number(t.length),
+                            t.name
+                        )
+                    });
+                    ui.label(RichText::new(cnc).monospace().color(DIM));
+                    ui.label(RichText::new(pc).monospace().color(DIM));
+                    let (text, color) = match &row.state {
+                        SyncState::Same => ("gleich".to_string(), GREEN),
+                        SyncState::Different(d) => (d.join(", "), ORANGE),
+                        SyncState::OnlyCnc => ("nur in der Steuerung".to_string(), CYAN),
+                        SyncState::OnlyPc => ("nur in DeckelLink".to_string(), YELLOW),
+                    };
+                    ui.label(RichText::new(text).monospace().color(color));
+                    ui.end_row();
+                }
+            });
+        });
 }

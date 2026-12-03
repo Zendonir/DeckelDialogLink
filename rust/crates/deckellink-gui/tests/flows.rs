@@ -99,7 +99,7 @@ fn all_pages_draw() {
     let mut h = Harness::new("pages");
     let fresh = DeckelApp::new(egui::Context::default(), AppPaths::from_root(&h.root, None));
     assert!(!fresh.simulation(), "the application itself always uses the real interface");
-    assert_eq!(fresh.page, Page::Receive);
+    assert_eq!(fresh.page, Page::Extern);
     for page in Page::ALL {
         h.act(Action::Navigate(page));
         h.frame();
@@ -135,6 +135,7 @@ fn send_requires_confirmation_then_completes() {
 fn receive_stores_new_file() {
     let mut h = Harness::new("receive");
     h.app.test_machine = Some("receive_ok".into());
+    h.act(Action::Navigate(Page::Receive));
     h.act(Action::StartReceive);
     assert_eq!(h.app.page, Page::Receive);
     h.wait_idle();
@@ -320,8 +321,8 @@ fn commissioning_marks_verified_copy() {
 #[test]
 fn softkeys_via_function_keys() {
     let mut h = Harness::new("softkeys");
-    // reading out (CNC -> PC) is the start page
-    assert_eq!(h.app.page, Page::Receive);
+    // the file manager (DNC extern) is the start page
+    assert_eq!(h.app.page, Page::Extern);
     h.act(Action::Navigate(Page::Transfer));
     // F5 SENDEN is locked without a file: nothing happens
     h.press(egui::Key::F5);
@@ -340,7 +341,7 @@ fn softkeys_via_function_keys() {
     // Ctrl+number selects the page like the numbered keys
     let input = egui::RawInput {
         events: vec![egui::Event::Key {
-            key: egui::Key::Num6,
+            key: egui::Key::Num7,
             physical_key: None,
             pressed: true,
             repeat: false,
@@ -661,41 +662,76 @@ fn received_tool_table_goes_into_the_tool_table() {
 }
 
 #[test]
-fn dnc_extern_jobs_need_confirmation_and_safe_names() {
-    use deckellink_gui::extern_app::{ExternAction, ExternKind};
+fn cnc_files_page_is_start_page_and_changes_need_confirmation() {
+    use deckellink_gui::extern_app::{ExternAction, ExternDialog};
     let mut h = Harness::new("extern");
-    h.act(Action::Navigate(Page::Extern));
+    assert_eq!(h.app.page, Page::Extern, "file manager is the start page");
+    h.frame();
     let ext = |h: &mut Harness, a: ExternAction| h.act(Action::Extern(a));
     // machine parameters are never requested remotely
-    ext(&mut h, ExternAction::SetName("%MPG".into()));
-    ext(&mut h, ExternAction::Prepare(ExternKind::Fetch));
-    assert!(h.app.ext.pending.is_none());
+    ext(&mut h, ExternAction::Fetch("MPG".into()));
     assert!(h.app.ext.status.as_ref().is_some_and(|s| s.1.contains("Maschinenparameter")));
-    // sending needs a loaded file
-    ext(&mut h, ExternAction::SetName("99".into()));
-    ext(&mut h, ExternAction::Prepare(ExternKind::Send));
-    assert!(h.app.ext.pending.is_none());
-    // deleting: only program numbers, typed number required, nothing runs without it
-    ext(&mut h, ExternAction::SetName("TT".into()));
-    ext(&mut h, ExternAction::Prepare(ExternKind::Delete));
-    assert!(h.app.ext.pending.is_none());
-    ext(&mut h, ExternAction::SetName("10".into()));
-    ext(&mut h, ExternAction::Prepare(ExternKind::Delete));
-    assert!(h.app.ext.pending.is_some());
+    assert!(!h.app.busy());
+    // the tool table is never deleted on its own
+    ext(&mut h, ExternAction::AskDelete("TT".into()));
+    assert!(h.app.ext.dialog.is_none());
+    // delete: typed number required, nothing runs without it
+    h.app.ext.cnc = vec!["10".into(), "20".into()];
+    ext(&mut h, ExternAction::AskDelete("10".into()));
     h.frame();
-    h.app.ext.typed = "11".into();
+    if let Some(ExternDialog::Delete { typed, .. }) = h.app.ext.dialog.as_mut() {
+        *typed = "11".into();
+    }
     ext(&mut h, ExternAction::Confirm);
-    assert!(h.app.ext.pending.is_some(), "wrong number typed");
+    assert!(h.app.ext.dialog.is_some() && !h.app.busy(), "wrong number typed");
+    ext(&mut h, ExternAction::Discard);
+    // rename: old number typed, new number must be free
+    ext(&mut h, ExternAction::AskRename("10".into()));
+    h.app.ext.dialog = Some(ExternDialog::Rename { from: "10".into(), to: "20".into(), typed: "10".into() });
+    ext(&mut h, ExternAction::Confirm);
+    assert!(h.app.ext.status.as_ref().is_some_and(|s| s.1.contains("schon")), "{:?}", h.app.ext.status);
     assert!(!h.app.busy());
     ext(&mut h, ExternAction::Discard);
-    assert!(h.app.ext.pending.is_none());
-    // the loaded file is offered as the requested program number
-    h.load_sample();
-    ext(&mut h, ExternAction::Prepare(ExternKind::Send));
-    assert!(
-        matches!(&h.app.ext.pending, Some(deckellink_core::transfer::dnc_extern::ExternJob::Send { name, .. }) if name == "10"),
-        "{:?}",
-        h.app.ext.status
-    );
+    // send: number suggested from the file head
+    std::fs::create_dir_all(&h.root).unwrap();
+    let file = h.root.join("teil.nc");
+    std::fs::write(&file, b"%77   ( -D11- )\r\nN10 G54\r\n?\r\n0000\r\n").unwrap();
+    ext(&mut h, ExternAction::AskSend(file.clone()));
+    assert!(matches!(&h.app.ext.dialog, Some(ExternDialog::Send { to, .. }) if to == "77"));
     assert!(!h.app.busy(), "nothing is sent before the confirmation");
+    h.frame();
+    ext(&mut h, ExternAction::Discard);
+    // the PC side lists the folder
+    let root = h.root.clone();
+    ext(&mut h, ExternAction::SetPcDir(root));
+    assert!(h.app.ext.pc_files.iter().any(|f| f.name == "teil.nc" && f.program.as_deref() == Some("77")));
+}
+
+#[test]
+fn tool_table_sync_with_the_control() {
+    use deckellink_gui::extern_app::{ExternAction, ExternDialog};
+    let mut h = Harness::new("tools-sync");
+    let cnc = b"%TT\r\nTT1 I/M:M R4 L160 S0 (3D Taster)\r\nTT7 I/M:M R5 L90 S1 (Bohrer)\r\n?\r\n0000\r\n".to_vec();
+    let rows = deckellink_core::toolsync::compare(&cnc, &h.app.lib.tools, &h.app.lib.template).unwrap();
+    h.app.ext.tools = Some((cnc, rows));
+    h.act(Action::Navigate(Page::Tools));
+    h.frame();
+    h.act(Action::Extern(ExternAction::ToolsTakeOver));
+    let numbers: Vec<i64> = h.app.lib.tools.iter().map(|t| t.number).collect();
+    assert!(numbers.contains(&1) && numbers.contains(&7), "{numbers:?}");
+    assert!(h.app.tools_dirty(), "saved only with F4");
+    let t1 = h.app.lib.tools.iter().find(|t| t.number == 1).unwrap().clone();
+    assert_eq!((t1.name.as_str(), t1.length, t1.diameter), ("3D Taster", 160.0, 8.0));
+    // writing: merged file keeps the fields of the control, needs typed TT
+    h.app.lib.tools.iter_mut().find(|t| t.number == 1).unwrap().length = 161.0;
+    h.act(Action::Extern(ExternAction::ToolsAskWrite));
+    let Some(ExternDialog::WriteTools { data, .. }) = h.app.ext.dialog.clone() else { panic!("no dialog") };
+    let text = String::from_utf8_lossy(&data).into_owned();
+    assert!(
+        text.contains("TT1 I/M:M R4 L161 S0 (3D Taster)") && text.contains("TT7 I/M:M R5 L90 S1 (Bohrer)"),
+        "{text}"
+    );
+    h.frame();
+    h.act(Action::Extern(ExternAction::Confirm));
+    assert!(h.app.ext.dialog.is_some() && !h.app.busy(), "TT not typed");
 }

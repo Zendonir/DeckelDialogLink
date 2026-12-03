@@ -44,6 +44,9 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
         tool(app, action);
     }
     ui.add_space(4.0);
+    if app.lib.tools_view == ToolsView::Tools {
+        crate::ui_extern::tools_sync_box(app, ui);
+    }
     match app.lib.tools_view {
         ToolsView::Tools => {
             let column = egui::Layout::top_down(egui::Align::Min);

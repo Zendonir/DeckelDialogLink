@@ -561,6 +561,10 @@ pub(crate) mod tests {
         data_code: Vec<u8>,
         /// DNC extern: answer `PTPP` with `PTPPF 12` (program missing).
         pub(crate) refuse_fetch: bool,
+        /// DNC extern with a program memory (name → file); `None` = scripted blocks.
+        pub(crate) memory: Option<std::collections::BTreeMap<String, Vec<u8>>>,
+        /// Program being read in (`PRPP` … `T FD`).
+        receiving: Option<(String, Vec<u8>)>,
         pub(crate) from_pc: Vec<String>,
         open: bool,
     }
@@ -590,6 +594,8 @@ pub(crate) mod tests {
                 waiting_ack0: false,
                 data_code: b"R PP".to_vec(),
                 refuse_fetch: false,
+                memory: None,
+                receiving: None,
                 from_pc: Vec::new(),
                 open: false,
             }
@@ -615,8 +621,62 @@ pub(crate) mod tests {
             }
         }
 
+        fn name_of(message: &[u8]) -> String {
+            let text = String::from_utf8_lossy(message.get(CODE_LEN..).unwrap_or_default()).into_owned();
+            text.trim().trim_start_matches('%').to_string()
+        }
+
+        /// Answer of a CNC with a program memory; `false` = not a memory job.
+        fn process_memory(&mut self, message: &[u8]) -> bool {
+            let Some(memory) = self.memory.as_mut() else { return false };
+            let name = Self::name_of(message);
+            if message.starts_with(b"PTPP") {
+                match memory.get(&name) {
+                    Some(data) => {
+                        self.blocks = data.chunks(60).map(<[u8]>::to_vec).collect();
+                        self.data_code = b"R PP".to_vec();
+                        self.pending.push_back(b"M RT  ".to_vec());
+                    }
+                    None => self.pending.push_back(b"PTPPF 12".to_vec()),
+                }
+            } else if message.starts_with(b"PTCD") {
+                let list: Vec<String> = memory.keys().map(|k| format!("%{k}")).collect();
+                self.blocks = VecDeque::from([format!("{}\r\n", list.join("  ")).into_bytes()]);
+                self.data_code = b"R CD".to_vec();
+                self.pending.push_back(b"M RT  ".to_vec());
+            } else if message.starts_with(b"PRPP") {
+                if memory.contains_key(&name) {
+                    self.pending.push_back(b"PRPPF 1".to_vec());
+                } else {
+                    self.receiving = Some((name, Vec::new()));
+                    self.pending.push_back(b"M RR  ".to_vec());
+                }
+            } else if message.starts_with(b"R PP") && self.receiving.is_some() {
+                if let Some((_, data)) = self.receiving.as_mut() {
+                    data.extend_from_slice(message.get(CODE_LEN..).unwrap_or_default());
+                }
+                self.pending.push_back(b"T NB".to_vec());
+            } else if message.starts_with(b"T FD") {
+                if let Some((name, data)) = self.receiving.take() {
+                    memory.insert(name, data);
+                }
+            } else if message.starts_with(b"R CL") {
+                if memory.remove(&name).is_some() {
+                    self.pending.push_back(b"M OK".to_vec());
+                } else {
+                    self.pending.push_back(b"R CLF 5".to_vec());
+                }
+            } else {
+                return false;
+            }
+            true
+        }
+
         fn process(&mut self, message: &[u8]) {
             self.from_pc.push(String::from_utf8_lossy(message).into_owned());
+            if self.process_memory(message) {
+                return;
+            }
             if message.starts_with(b"PRPP") {
                 self.pending.push_back(b"M RR ".to_vec());
             } else if message.starts_with(b"R PP") {
