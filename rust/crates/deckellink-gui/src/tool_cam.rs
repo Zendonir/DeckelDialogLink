@@ -83,9 +83,6 @@ fn differences(old: &deckellink_core::tooldb::Tool, new: &deckellink_core::toold
     if old.name != new.name {
         out.push("Bezeichnung".into());
     }
-    if old.holder_id != new.holder_id {
-        out.push(format!("Halter → {}", if new.holder_id.is_empty() { "–" } else { &new.holder_id }));
-    }
     out
 }
 
@@ -111,13 +108,12 @@ impl DeckelApp {
                 return;
             }
         };
-        let holders = self.lib.holders.clone();
         let rows = file
             .tools
             .iter()
             .map(|cam| {
                 let existing = cam.number.and_then(|n| self.lib.tools.iter().find(|t| t.number == n));
-                match camcraft::to_tool(cam, &holders, existing) {
+                match camcraft::to_tool(cam, existing) {
                     Ok(imported) => {
                         let state = match existing {
                             None => RowState::New,
@@ -232,7 +228,7 @@ impl DeckelApp {
 
     fn cam_write_back(&self) -> Result<WriteBack, String> {
         let file = self.cam_store().load_copy()?;
-        Ok(camcraft::write_back(&file, &self.lib.tools, &self.lib.holders, self.lib.cam.options))
+        Ok(camcraft::write_back(&file, &self.lib.tools, self.lib.cam.options))
     }
 
     /// Write the CamCraft file with the measured lengths to `target` (never overwrites: an

@@ -15,8 +15,6 @@ use deckellink_core::parameters::{
     ParameterCandidate, ParameterDiff, ParameterWriteGate,
 };
 use deckellink_core::profilestore::ProfileStore;
-use deckellink_core::scenarios::get_scenario;
-use deckellink_core::storage::{unique_path, write_new_file};
 use deckellink_core::transfer::lsv2_transfer::{Lsv2ProgramReceiver, Lsv2ProgramSender};
 use deckellink_core::transfer::receiver::{process_received, ProgramReceiver, ReceivedProgram};
 use deckellink_core::transfer::sender::ProgramSender;
@@ -29,63 +27,56 @@ use deckellink_core::transport::ModemStatus;
 
 use crate::applog::{AppLog, Level, LOG_FILE};
 use crate::logic::{
-    connection_target, evaluate_receive_gate, evaluate_send_gate, hex_line, port_label, sample_file, Gate,
-    LoadedProgram, Purpose,
+    connection_target, evaluate_receive_gate, evaluate_send_gate, hex_line, port_label, Gate, LoadedProgram, Purpose,
 };
 use crate::worker::{Outcome, RunningTask, TaskKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
-    Transfer,
     Receive,
+    Transfer,
     Programs,
     Parameters,
+    Tools,
     Terminal,
-    Diagnostics,
     Settings,
     Log,
+    Diagnostics,
     Commissioning,
     Help,
     Simulator,
-    Library,
-    Tools,
-    Troubleshoot,
 }
 
 impl Page {
-    pub const ALL: [Page; 14] = [
-        Page::Transfer,
+    pub const ALL: [Page; 12] = [
         Page::Receive,
+        Page::Transfer,
         Page::Programs,
         Page::Parameters,
+        Page::Tools,
         Page::Terminal,
-        Page::Diagnostics,
         Page::Settings,
         Page::Log,
+        Page::Diagnostics,
         Page::Commissioning,
         Page::Help,
         Page::Simulator,
-        Page::Library,
-        Page::Tools,
-        Page::Troubleshoot,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Page::Transfer => "Übertragen",
-            Page::Receive => "Empfangen",
-            Page::Programs => "Empfangsarchiv",
+            Page::Receive => "Auslesen (CNC → PC)",
+            Page::Transfer => "Einlesen / Nachladen",
+            Page::Programs => "Empfangene Dateien",
             Page::Parameters => "Maschinenparameter",
-            Page::Terminal => "Terminal",
-            Page::Diagnostics => "Diagnose",
+            Page::Tools => "Werkzeuge",
+            Page::Terminal => "Terminal / Mitschnitt",
             Page::Settings => "Einstellungen",
             Page::Log => "Protokoll",
+            Page::Diagnostics => "Diagnose",
             Page::Commissioning => "Inbetriebnahme",
             Page::Help => "Hilfe",
-            Page::Simulator => "DIALOG-11-Simulator",
-            Page::Library => "Programmverwaltung",
-            Page::Tools => "Werkzeuge",
-            Page::Troubleshoot => "Fehlerhilfe",
+            Page::Simulator => "Grafik-Simulator",
         }
     }
 }
@@ -103,10 +94,8 @@ pub enum StatusKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Navigate(Page),
-    Backup(crate::backup_app::BackupAction),
     OpenFileDialog,
     LoadFile(PathBuf),
-    LoadSample,
     Recheck,
     SetAppendEnd(bool),
     RequestSend {
@@ -133,9 +122,6 @@ pub enum Action {
     SelectProfile(String),
     ImportProfileDialog,
     ImportProfile(PathBuf),
-    RequestRealMode,
-    ConfirmRealMode,
-    SetSimulation,
     SaveConfig,
     RefreshPorts,
     ClearTerminal,
@@ -149,7 +135,6 @@ pub enum Action {
     StartLoopback,
     StartFormatDetect,
     ExportDiagnostics,
-    ReplayFileDialog,
     CommSetStatus(String, deckellink_core::commissioning::StepStatus),
     CommSave,
     CommExport,
@@ -165,10 +150,12 @@ pub enum Action {
     Sim(crate::sim_app::SimAction),
     /// Open the loaded program in the simulator (display only, no transfer).
     SimulateProgram,
-    /// Operation on the program management page.
+    /// Operation on the tools page.
     Lib(crate::lib_app::LibAction),
-    /// Operation on the troubleshooting page.
-    Help(crate::help_app::HelpAction),
+    /// Start recording everything the port receives into a file (stop with Cancel).
+    StartCapture,
+    /// Open the folder with recordings and raw data in the file manager.
+    OpenRawFolder,
 }
 
 /// Open modal dialog.
@@ -184,20 +171,12 @@ pub enum Dialog {
         phrase: String,
         ack: bool,
     },
-    RealMode,
     DeleteProfile,
     MarkVerified,
-    DeleteLibraryEntry,
-    /// Message at the end of a run (or after a restore).
+    /// Message at the end of a run.
     RunFinished {
         title: String,
         lines: Vec<String>,
-    },
-    RestoreBackup {
-        path: PathBuf,
-        created_at: String,
-        version: String,
-        files: usize,
     },
 }
 
@@ -210,8 +189,6 @@ pub struct ReceiveSummary {
     pub complete: bool,
     pub notes: Vec<String>,
     pub findings: Vec<String>,
-    /// Entry in the program management created from the received program.
-    pub library_id: Option<String>,
 }
 
 #[derive(Debug, Default)]
@@ -265,25 +242,20 @@ pub struct DeckelApp {
     pub log_filter: Level,
     pub extra: crate::app_extra::ExtraState,
     pub sim: crate::sim_app::SimPage,
-    pub library: deckellink_core::library::ProgramLibrary,
     pub tool_db: deckellink_core::tooldb::ToolDatabase,
-    pub holder_table: deckellink_core::toolmodel::HolderTable,
-    pub cutting_table: deckellink_core::cutting::CuttingTable,
-    pub tool_usage: deckellink_core::toolusage::UsageTable,
-    pub info_store: deckellink_core::proginfo::InfoStore,
-    pub prog: crate::prog_app::ProgState,
-    /// Data were restored from a backup: the application must be restarted.
-    pub restored: bool,
     pub lib: crate::lib_app::LibState,
     /// Program being sent and payload line -> original line (simulator follow-up).
     pub sending_path: Option<PathBuf>,
     pub send_line_map: Vec<usize>,
-    pub help: crate::help_app::HelpState,
-    pub machine_messages: deckellink_core::machine_messages::MessageTable,
     /// Run time of the current/last transfer and the learned history.
     pub run: Option<crate::run_app::RunTracker>,
     pub runtime_history: deckellink_core::runtime::RuntimeHistory,
     pub run_clock: deckellink_core::clock::SystemClock,
+    /// Automated tests and the self test only: scenario of the built-in test CNC instead of
+    /// the real interface. Never set by the user interface.
+    pub test_machine: Option<String>,
+    /// Current recording of the terminal page (file being written).
+    pub capture_file: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for DeckelApp {
@@ -298,16 +270,15 @@ fn file_name(path: &Path) -> String {
 
 impl DeckelApp {
     pub fn new(ctx: egui::Context, paths: AppPaths) -> Self {
-        egui_extras::install_image_loaders(&ctx);
         let dir_error = paths.ensure().err();
         let (config, config_warnings) = AppConfig::load(&paths.config);
         let mut log = AppLog::new(Some(paths.logs.join(LOG_FILE)), Level::parse(&config.log_level));
         let store = ProfileStore::load(&paths.profiles, &paths.backups);
         let (profile, fell_back) = store.resolve(&config.active_profile_id);
         log.info(format!(
-            "DeckelLink {} (Rust) gestartet - {} - Profil {}",
+            "DeckelLink {} (Rust) gestartet - Anschluss {} - Profil {}",
             env!("CARGO_PKG_VERSION"),
-            if config.simulation_mode { "Simulationsmodus" } else { "REALBETRIEB" },
+            port_label(&config),
             profile.id
         ));
         if let Some(err) = dir_error {
@@ -322,24 +293,8 @@ impl DeckelApp {
         for warning in config_warnings.iter().chain(store.problems.iter()) {
             log.warn(warning.clone());
         }
-        let library = deckellink_core::library::ProgramLibrary::new(&paths.root.join("library"));
         let tool_db = deckellink_core::tooldb::ToolDatabase::new(
             &paths.root.join(deckellink_core::tooldb::TOOL_FILE),
-            Some(&paths.backups),
-        );
-        let holder_table = deckellink_core::toolmodel::HolderTable::new(
-            &paths.root.join(deckellink_core::toolmodel::HOLDERS_FILE),
-            Some(&paths.backups),
-        );
-        let info_store = deckellink_core::proginfo::InfoStore::new(&paths.root.join("library"));
-        let cutting_table = deckellink_core::cutting::CuttingTable::new(
-            &paths.root.join(deckellink_core::cutting::CUTTING_FILE),
-            Some(&paths.backups),
-        );
-        let tool_usage =
-            deckellink_core::toolusage::UsageTable::new(&paths.root.join(deckellink_core::toolusage::USAGE_FILE));
-        let machine_messages = deckellink_core::machine_messages::MessageTable::new(
-            &paths.root.join(deckellink_core::machine_messages::MESSAGES_FILE),
             Some(&paths.backups),
         );
         let mut runtime_history =
@@ -352,7 +307,7 @@ impl DeckelApp {
             paths,
             store,
             profile,
-            page: Page::Library,
+            page: Page::Receive,
             log,
             status: (StatusKind::Idle, "Bereit".into()),
             task: None,
@@ -377,28 +332,19 @@ impl DeckelApp {
             log_filter: Level::Info,
             extra: crate::app_extra::ExtraState::default(),
             sim: crate::sim_app::SimPage::default(),
-            library,
             tool_db,
-            holder_table,
-            cutting_table,
-            tool_usage,
-            info_store,
-            prog: crate::prog_app::ProgState { book_qty: 1, ..Default::default() },
-            restored: false,
             lib: crate::lib_app::LibState::default(),
             sending_path: None,
             send_line_map: Vec::new(),
-            help: crate::help_app::HelpState::default(),
-            machine_messages,
             run: None,
             runtime_history,
             run_clock: deckellink_core::clock::SystemClock::default(),
+            test_machine: None,
+            capture_file: None,
             config,
         };
         app.refresh_archive();
-        app.refresh_library(None);
         app.load_tools();
-        app.load_machine_messages();
         app.refresh_parameter_sets();
         crate::theme::install(&app.ctx);
         app.apply_zoom();
@@ -410,8 +356,9 @@ impl DeckelApp {
         self.task.is_some()
     }
 
+    /// True only with the built-in test CNC (automated tests, self test).
     pub fn simulation(&self) -> bool {
-        self.config.simulation_mode
+        self.test_machine.is_some()
     }
 
     pub fn port_label(&self) -> String {
@@ -479,7 +426,6 @@ impl DeckelApp {
         }
         self.poll_task();
         self.run_update();
-        self.poll_booking();
         if self.sim.update() {
             self.ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
@@ -499,13 +445,6 @@ impl DeckelApp {
                     self.sim_tools_from_db();
                     self.sim.resimulate();
                 }
-                if page == Page::Library {
-                    self.lib.tab = Some(crate::lib_app::LibTab::Programs);
-                    self.refresh_library(None);
-                }
-                if page == Page::Tools {
-                    self.lib.tab = Some(crate::lib_app::LibTab::Tools);
-                }
                 self.page = page;
             }
             Action::OpenFileDialog => {
@@ -524,7 +463,6 @@ impl DeckelApp {
                 }
             }
             Action::LoadFile(path) => self.load_file(&path),
-            Action::LoadSample => self.load_sample(),
             Action::Recheck => {
                 if let Some(path) = self.program.as_ref().map(|p| p.path.clone()) {
                     self.load_file(&path);
@@ -551,11 +489,7 @@ impl DeckelApp {
                     self.start_run_tracking(drip_feed);
                 }
             }
-            Action::Backup(action) => self.handle_backup(action),
             Action::CloseConfirm | Action::CloseDialog => {
-                if self.restored {
-                    self.ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
                 if matches!(self.dialog, Some(Dialog::ConfirmSend { .. })) {
                     self.log.info("Übertragung nicht bestätigt");
                     self.message = Some("Übertragung nicht gestartet".into());
@@ -628,26 +562,6 @@ impl DeckelApp {
                 }
             }
             Action::ImportProfile(path) => self.import_profile(&path),
-            Action::RequestRealMode => {
-                if !self.busy() {
-                    self.dialog = Some(Dialog::RealMode);
-                }
-            }
-            Action::ConfirmRealMode => {
-                self.dialog = None;
-                if !self.busy() {
-                    self.config.simulation_mode = false;
-                    self.save_config();
-                    self.log.warn(format!("REALBETRIEB aktiviert - Anschluss {}", self.port_label()));
-                }
-            }
-            Action::SetSimulation => {
-                if !self.busy() {
-                    self.config.simulation_mode = true;
-                    self.save_config();
-                    self.log.info("Simulationsmodus aktiviert");
-                }
-            }
             Action::SaveConfig => {
                 self.save_config();
                 self.apply_zoom();
@@ -672,7 +586,12 @@ impl DeckelApp {
             Action::Sim(action) => self.handle_sim(action),
             Action::SimulateProgram => self.simulate_loaded_program(),
             Action::Lib(action) => self.handle_lib(action),
-            Action::Help(action) => self.handle_help(action),
+            Action::StartCapture => self.start_capture(),
+            Action::OpenRawFolder => {
+                let dir = self.paths.raw.clone();
+                let _ = std::fs::create_dir_all(&dir);
+                self.open_path(&dir);
+            }
             other => self.handle_extra(other),
         }
     }
@@ -720,23 +639,6 @@ impl DeckelApp {
                 self.log.error(format!("Datei laden fehlgeschlagen: {} ({err})", path.display()));
                 self.send_error = Some(error);
             }
-        }
-    }
-
-    fn load_sample(&mut self) {
-        let scenario = get_scenario(&self.config.simulation_scenario);
-        let path = sample_file(&self.paths.simulation, scenario.id);
-        let current = std::fs::read(&path).ok();
-        let target = if current.as_deref() == Some(scenario.sample_program) {
-            Ok(path)
-        } else {
-            let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-            unique_path(&self.paths.simulation, &stem, ".nc")
-                .and_then(|p| write_new_file(&p, scenario.sample_program).map(|()| p))
-        };
-        match target {
-            Ok(path) => self.load_file(&path),
-            Err(err) => self.message = Some(format!("Beispielprogramm konnte nicht angelegt werden: {err}")),
         }
     }
 
@@ -923,6 +825,7 @@ impl DeckelApp {
             Outcome::ParamsWritten(result) => self.parameter_write_finished(result),
             Outcome::Loopback(result) => self.loopback_finished(result),
             Outcome::Format(result) => self.format_finished(result),
+            Outcome::Captured(result) => self.capture_finished(result),
         }
     }
 
@@ -932,9 +835,6 @@ impl DeckelApp {
         match result.state {
             SendState::Completed => {
                 self.set_status(StatusKind::Ready, format!("Übertragung abgeschlossen ({} Bytes)", result.bytes_sent));
-                if let Some(path) = self.program.as_ref().map(|p| p.path.clone()) {
-                    self.mark_library_sent(&path, result.simulated);
-                }
                 self.log.info(format!(
                     "Übertragung abgeschlossen: {} Bytes in {:.1} s, SHA-256 {}",
                     result.bytes_sent,
@@ -973,7 +873,6 @@ impl DeckelApp {
             complete: false,
             notes: Vec::new(),
             findings: Vec::new(),
-            library_id: None,
         };
         if let Some(program) = &program {
             summary.complete = program.complete;
@@ -989,7 +888,6 @@ impl DeckelApp {
                     result.raw.len(),
                     stored.complete
                 ));
-                summary.library_id = self.library_import_received(&stored.nc_path, summary.complete);
                 summary.stored_path = Some(stored.nc_path);
             }
             Ok(None) => self.log.warn(format!("Keine Daten empfangen ({})", result.end_reason.label())),

@@ -13,12 +13,11 @@ use deckellink_core::error::UserFacingError;
 use deckellink_core::export::{export_diagnostics, ExportOptions};
 use deckellink_core::model::{Profile, VerificationStatus};
 use deckellink_core::profile::profile_to_json;
-use deckellink_core::scenarios::REPLAY_SCENARIO_ID;
 use deckellink_core::transport::Transport;
 use serde_json::json;
 
 use crate::app::{Action, DeckelApp, Dialog, StatusKind};
-use crate::logic::{make_transport, replay_data, Purpose};
+use crate::logic::{make_transport, Purpose};
 use crate::worker::{Outcome, TaskKind};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -72,22 +71,14 @@ fn technical(profile: &Profile) -> serde_json::Value {
     value
 }
 
+/// Largest recording (bytes); a longer recording is ended.
+pub const CAPTURE_LIMIT: usize = 200 * 1024 * 1024;
+
 impl DeckelApp {
-    /// Transport for `purpose`, with the replay recording in the replay scenario.
+    /// Transport for `purpose` (the configured interface; the built-in test CNC only in
+    /// automated tests and the self test).
     pub(crate) fn transport(&mut self, profile: &Profile, purpose: Purpose) -> Box<dyn Transport> {
-        let replay = if self.config.simulation_mode {
-            match replay_data(&self.config) {
-                Ok(data) => data,
-                Err(message) => {
-                    self.log.warn(message.clone());
-                    self.message = Some(message);
-                    None
-                }
-            }
-        } else {
-            None
-        };
-        make_transport(&self.config, profile, purpose, replay.as_deref())
+        make_transport(&self.config, profile, purpose, self.test_machine.as_deref())
     }
 
     pub(crate) fn handle_extra(&mut self, action: Action) {
@@ -151,15 +142,6 @@ impl DeckelApp {
             Action::StartLoopback => self.start_loopback(),
             Action::StartFormatDetect => self.start_format_detect(),
             Action::ExportDiagnostics => self.export_diagnostics(),
-            Action::ReplayFileDialog => {
-                let picked =
-                    rfd::FileDialog::new().set_title("Aufzeichnung wählen").set_directory(&self.paths.raw).pick_file();
-                if let Some(path) = picked {
-                    self.config.simulation_replay_file = path.to_string_lossy().into_owned();
-                    self.config.simulation_scenario = REPLAY_SCENARIO_ID.into();
-                    self.save_config();
-                }
-            }
             Action::CommSetStatus(id, status) => {
                 if let Some(record) = &mut self.extra.commissioning {
                     record.set_status(&id, status, &now);
@@ -252,6 +234,101 @@ impl DeckelApp {
             self.commissioning_auto("loopback", "Loopback bestanden");
         }
         self.extra.loopback_result = Some(result);
+    }
+
+    /// Recording: open the port with the profile settings and write everything received into
+    /// a new file in the raw data folder until stopped. Nothing is sent.
+    pub(crate) fn start_capture(&mut self) {
+        let gate = self.receive_gate();
+        if !gate.allowed {
+            self.message = Some(format!("Mitschnitt nicht möglich: {}", gate.reason_text()));
+            return;
+        }
+        let now = SystemClock::default().now();
+        let path = std::fs::create_dir_all(&self.paths.raw).map_err(|e| e.to_string()).and_then(|()| {
+            deckellink_core::storage::unique_path(
+                &self.paths.raw,
+                &format!("Mitschnitt_{}", now.format("%Y%m%d_%H%M%S")),
+                ".bin",
+            )
+            .map_err(|e| e.to_string())
+        });
+        let path = match path {
+            Ok(path) => path,
+            Err(err) => {
+                self.message = Some(format!("Mitschnitt-Datei nicht anlegbar: {err}"));
+                return;
+            }
+        };
+        let profile = self.profile.clone();
+        let mut transport = self.transport(&profile, Purpose::Capture);
+        self.capture_file = Some(path.clone());
+        self.traffic.clear();
+        self.log.info(format!(
+            "Mitschnitt gestartet auf {} ({}) – Datei {}",
+            self.port_label(),
+            profile.serial.frame(),
+            path.display()
+        ));
+        self.set_status(crate::app::StatusKind::Active, "Mitschnitt läuft – alles Empfangene wird gespeichert");
+        self.spawn(TaskKind::Capture, move |token, sink| {
+            let clock = SystemClock::default();
+            Outcome::Captured(deckellink_core::diagnostics::record_to_file(
+                transport.as_mut(),
+                &path,
+                CAPTURE_LIMIT,
+                &clock,
+                token,
+                sink,
+            ))
+        });
+    }
+
+    pub(crate) fn capture_finished(
+        &mut self,
+        result: Result<deckellink_core::diagnostics::Recording, UserFacingError>,
+    ) {
+        let Some(path) = self.capture_file.clone() else { return };
+        match result {
+            Ok(recording) => {
+                // readable companion file next to the raw bytes
+                let dump = std::fs::read(&path).map(|data| deckellink_core::diagnostics::hex_dump(&data));
+                let text_path = path.with_extension("hex.txt");
+                if let Ok(dump) = dump {
+                    if let Err(err) = deckellink_core::storage::write_new_file(&text_path, dump.as_bytes()) {
+                        self.log.warn(format!("Hex-Datei nicht geschrieben: {err}"));
+                    }
+                }
+                let text = format!(
+                    "Mitschnitt beendet: {} Bytes in {}{}",
+                    recording.bytes,
+                    path.display(),
+                    if recording.limit_reached { " (Größengrenze erreicht)" } else { "" }
+                );
+                self.log.info(text.clone());
+                self.set_status(
+                    crate::app::StatusKind::Ready,
+                    format!("Mitschnitt: {} Bytes gespeichert", recording.bytes),
+                );
+                self.notify(text);
+            }
+            Err(error) => {
+                self.log.error(format!("Mitschnitt fehlgeschlagen: {}", error.technical_details));
+                self.set_status(crate::app::StatusKind::Error, "Mitschnitt fehlgeschlagen");
+                self.message = Some(format!("{} {}", error.title, error.technical_details));
+            }
+        }
+    }
+
+    /// Open a file or folder with the program registered in the system.
+    pub(crate) fn open_path(&mut self, path: &std::path::Path) {
+        #[cfg(windows)]
+        let result = std::process::Command::new("explorer").arg(path).spawn();
+        #[cfg(not(windows))]
+        let result = std::process::Command::new("xdg-open").arg(path).spawn();
+        if let Err(err) = result {
+            self.message = Some(format!("Öffnen nicht möglich: {err}"));
+        }
     }
 
     fn start_format_detect(&mut self) {

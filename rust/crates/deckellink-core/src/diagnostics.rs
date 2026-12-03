@@ -443,6 +443,72 @@ pub fn capture_passively(
     Ok(buffer)
 }
 
+/// Result of a recording.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recording {
+    pub bytes: usize,
+    /// True when the size limit ended the recording.
+    pub limit_reached: bool,
+}
+
+/// Record everything the port receives into the new file `path` until cancelled (or
+/// `max_bytes`). Nothing is sent. Every chunk is written and flushed immediately, so the
+/// file is complete even if the program is closed or the PC fails.
+pub fn record_to_file(
+    transport: &mut dyn Transport,
+    path: &std::path::Path,
+    max_bytes: usize,
+    clock: &dyn Clock,
+    token: &CancelToken,
+    events: &mut dyn EventSink,
+) -> Result<Recording, UserFacingError> {
+    use std::io::Write;
+    let file_error = |e: std::io::Error| {
+        let mut error = UserFacingError::new("Die Mitschnitt-Datei konnte nicht geschrieben werden.");
+        error.technical_details = format!("{}: {e}", path.display());
+        error.operation = "Mitschnitt".into();
+        error
+    };
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(file_error)?;
+    transport.open().map_err(|e| describe(&e, "Mitschnitt", ""))?;
+    let mut bytes = 0usize;
+    let mut limit_reached = false;
+    while !token.is_cancelled() {
+        match transport.read(256, token) {
+            Ok(chunk) if chunk.is_empty() => {}
+            Ok(chunk) => {
+                traffic(events, clock, Direction::Rx, &chunk);
+                if let Err(err) = file.write_all(&chunk).and_then(|()| file.flush()) {
+                    transport.close();
+                    return Err(file_error(err));
+                }
+                bytes += chunk.len();
+                if bytes >= max_bytes {
+                    limit_reached = true;
+                    break;
+                }
+            }
+            Err(err) => {
+                transport.close();
+                return Err(describe(&err, "Mitschnitt", ""));
+            }
+        }
+    }
+    transport.close();
+    Ok(Recording { bytes, limit_reached })
+}
+
+/// Text dump of recorded bytes: offset, hex and printable characters, 16 bytes per line.
+pub fn hex_dump(data: &[u8]) -> String {
+    let mut out = String::new();
+    for (index, chunk) in data.chunks(16).enumerate() {
+        let hex: Vec<String> = chunk.iter().map(|b| format!("{b:02X}")).collect();
+        let text: String = chunk.iter().map(|b| if (0x20..0x7f).contains(b) { char::from(*b) } else { '.' }).collect();
+        out.push_str(&format!("{:08X}  {:<47}  {text}\r\n", index * 16, hex.join(" ")));
+    }
+    out
+}
+
 /// How a 7-bit stream with `parity` looks when read as 8N1 (simulator / tests).
 pub fn encode_frames_as_8n1(text: &[u8], parity: Parity) -> Vec<u8> {
     text.iter()
@@ -511,5 +577,36 @@ mod tests {
         assert_eq!(percent(0.135), "14%");
         assert_eq!(percent(0.575), "57%");
         assert_eq!(percent(0.015), "2%");
+    }
+
+    #[test]
+    fn recording_writes_everything_received() {
+        use crate::clock::SystemClock;
+        use crate::transport::simulated::{SimulatedTransport, SimulationConfig};
+        let dir = std::env::temp_dir().join(format!("deckellink-record-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mitschnitt.bin");
+        let program = b"%\r\nN10 G0 X1\r\nN20 M30\r\n\x04".to_vec();
+        let sim = SimulationConfig { machine_program: program.clone(), ..SimulationConfig::default() };
+        let clock: std::sync::Arc<dyn Clock> = std::sync::Arc::new(SystemClock::default());
+        let mut transport = SimulatedTransport::new(SerialSettings::default(), sim, clock.clone());
+        let token = CancelToken::new();
+        let stopper = token.clone();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            stopper.cancel();
+        });
+        let mut events: Vec<Event> = Vec::new();
+        let result = record_to_file(&mut transport, &path, 1 << 20, clock.as_ref(), &token, &mut events).unwrap();
+        handle.join().unwrap();
+        assert_eq!(result.bytes, program.len());
+        assert_eq!(std::fs::read(&path).unwrap(), program);
+        assert!(
+            record_to_file(&mut transport, &path, 10, clock.as_ref(), &token, &mut events).is_err(),
+            "never overwrites"
+        );
+        assert!(hex_dump(b"AB\r\n").starts_with("00000000  41 42 0D 0A"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

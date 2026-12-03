@@ -1,9 +1,9 @@
 //! Command line of the desktop program and the headless self test (`--smoke-test`).
 //!
-//! Same options as the Python version: `--data-dir`, `--simulate`, `--smoke-test`,
+//! Options: `--data-dir`, `--smoke-test`,
 //! `--smoke-report`, `--version` and an optional NC file that is loaded and checked on start
 //! (nothing is sent automatically). The self test drives the real application logic without
-//! a window and always in simulation mode; it never opens a port.
+//! a window and always with the built-in test CNC; it never opens a port.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -14,12 +14,11 @@ use serde_json::{json, Value};
 
 use crate::app::{Action, DeckelApp, Page};
 
-pub const USAGE: &str = "deckellink [--data-dir ORDNER] [--simulate] [--smoke-test [--smoke-report DATEI]] [NC-DATEI]";
+pub const USAGE: &str = "deckellink [--data-dir ORDNER] [--smoke-test [--smoke-report DATEI]] [NC-DATEI]";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Options {
     pub data_dir: Option<PathBuf>,
-    pub simulate: bool,
     pub smoke_test: bool,
     pub smoke_report: Option<PathBuf>,
     pub version: bool,
@@ -34,7 +33,6 @@ pub fn parse_args(args: &[String]) -> Result<Options, String> {
         match arg.as_str() {
             "--data-dir" => options.data_dir = Some(iter.next().ok_or("--data-dir ohne Ordner")?.into()),
             "--smoke-report" => options.smoke_report = Some(iter.next().ok_or("--smoke-report ohne Datei")?.into()),
-            "--simulate" => options.simulate = true,
             "--smoke-test" => options.smoke_test = true,
             "--version" => options.version = true,
             other if other.starts_with("--") => return Err(format!("Unbekannte Option {other}\n{USAGE}")),
@@ -85,13 +83,17 @@ pub fn run_smoke_test(paths: AppPaths) -> Value {
     };
     let ctx = egui::Context::default();
     let mut app = DeckelApp::new(ctx.clone(), paths);
-    // never the real port: simulation for this run only (not saved)
-    app.config.simulation_mode = true;
-    app.config.simulation_scenario = "send_ok".into();
+    // never the real port: the built-in test CNC for this run only
+    app.test_machine = Some("send_ok".into());
     frame(&ctx, &mut app);
     step("profiles_loaded", app.store.profiles().len() >= 2, json!({"active": app.profile.id}));
 
-    act(&ctx, &mut app, Action::LoadSample);
+    let sample = app.paths.exports.join("SELBSTTEST.nc");
+    let _ = std::fs::create_dir_all(&app.paths.exports);
+    if !sample.is_file() {
+        let _ = deckellink_core::storage::write_new_file(&sample, deckellink_core::scenarios::SAMPLE_PROGRAM);
+    }
+    act(&ctx, &mut app, Action::LoadFile(sample));
     let program = app.program.clone();
     let checked = program.as_ref().is_some_and(|p| !p.analysis.has_errors());
     step("validated", checked, json!({"findings": program.as_ref().map_or(0, |p| p.analysis.findings.len())}));
@@ -108,7 +110,7 @@ pub fn run_smoke_test(paths: AppPaths) -> Value {
     let unchanged = program.as_ref().is_some_and(|p| std::fs::read(&p.path).is_ok_and(|d| d == p.original));
     step("original_unchanged", unchanged, Value::Null);
 
-    app.config.simulation_scenario = "receive_ok".into();
+    app.test_machine = Some("receive_ok".into());
     act(&ctx, &mut app, Action::StartReceive);
     let finished = wait(&ctx, &mut app, |a| !a.busy());
     let stored = app.receive_summary.as_ref().and_then(|s| s.stored_path.clone());
@@ -123,9 +125,8 @@ pub fn run_smoke_test(paths: AppPaths) -> Value {
     let end = app.sim.result().map(|r| r.end_reason.clone()).unwrap_or_default();
     step("dialog11_simulator", simulated && end.starts_with("M30"), json!({"end": end}));
 
-    act(&ctx, &mut app, Action::Navigate(Page::Library));
-    let library_ok = app.library.ensure().is_ok() && app.library.root.is_dir();
-    step("library", library_ok, json!({"entries": app.lib.entries.len()}));
+    act(&ctx, &mut app, Action::Navigate(Page::Tools));
+    step("tools", app.tool_db.problems.is_empty(), json!({"tools": app.lib.tools.len()}));
 
     for page in Page::ALL {
         act(&ctx, &mut app, Action::Navigate(page));
@@ -148,10 +149,11 @@ mod tests {
 
     #[test]
     fn arguments_like_python() {
-        let args: Vec<String> = ["--data-dir", "X", "--simulate", "prog.nc"].iter().map(ToString::to_string).collect();
+        let args: Vec<String> = ["--data-dir", "X", "prog.nc"].iter().map(ToString::to_string).collect();
         let options = parse_args(&args).unwrap();
         assert_eq!(options.data_dir, Some(PathBuf::from("X")));
-        assert!(options.simulate && !options.smoke_test);
+        assert!(!options.smoke_test);
+        assert!(parse_args(&["--simulate".to_string()]).is_err(), "no simulation mode any more");
         assert_eq!(options.file, Some(PathBuf::from("prog.nc")));
         assert!(parse_args(&["--port".to_string()]).is_err());
         assert!(parse_args(&["a".to_string(), "b".to_string()]).is_err());

@@ -47,10 +47,6 @@ fn main() -> ExitCode {
         native,
         Box::new(move |cc| {
             let mut app = EframeApp::new(&cc.egui_ctx, paths);
-            if options.simulate {
-                // this session only, the saved operating mode stays unchanged
-                app.app.config.simulation_mode = true;
-            }
             if let Some(file) = &options.file {
                 // load and check only - nothing is sent automatically
                 app.app.load_file(file);

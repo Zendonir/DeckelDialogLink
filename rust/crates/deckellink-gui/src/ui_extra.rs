@@ -8,7 +8,6 @@ use deckellink_core::model::{
     BccMode, CommentHandling, EndDetection, LineEnding, Parity, ProtocolMode, StopBits, TabHandling,
     VerificationStatus, WhitespaceHandling,
 };
-use deckellink_core::scenarios::REPLAY_SCENARIO_ID;
 
 use crate::app::{Action, DeckelApp};
 use crate::theme::{fields, lamp, message, mono_bold, screen_box, screen_key, Tone, DIM, GREEN, ORANGE, TEXT, YELLOW};
@@ -16,19 +15,18 @@ use crate::theme::{fields, lamp, message, mono_bold, screen_box, screen_key, Ton
 const BAUD_RATES: [u32; 9] = [110, 300, 600, 1200, 2400, 4800, 9600, 19200, 38400];
 
 /// Built-in manual: repository documents compiled into the program.
-pub const HELP_DOCUMENTS: [(&str, &str); 12] = [
-    ("Übersicht und Bedienung", include_str!("../../../../README.md")),
+pub const HELP_DOCUMENTS: [(&str, &str); 11] = [
+    ("Übersicht und Bedienung", include_str!("../../../README.md")),
     ("Sicherheitskonzept", include_str!("../../../../docs/SAFETY.md")),
     ("Inbetriebnahme", include_str!("../../../../docs/COMMISSIONING.md")),
     ("Verifikations-Checkliste", include_str!("../../../../docs/VERIFICATION_CHECKLIST.md")),
     ("DIALOG 11 - bekannte/angenommene Eigenschaften", include_str!("../../../../docs/DIALOG11.md")),
     ("Kabel, Adapter, Netzwerkadapter", include_str!("../../../../docs/CABLE.md")),
     ("Maschinenparameter", include_str!("../../../../docs/PARAMETERS.md")),
-    ("DIALOG-11-Simulator", include_str!("../../../../docs/SIMULATOR.md")),
-    ("Programm- und Werkzeugverwaltung", include_str!("../../../../docs/LIBRARY.md")),
+    ("Grafik-Simulator", include_str!("../../../../docs/SIMULATOR.md")),
+    ("Werkzeuge und CamCraft", include_str!("../../../../docs/TOOLS.md")),
     ("Fehlersuche", include_str!("../../../../docs/TROUBLESHOOTING.md")),
     ("Installation und Datenordner", include_str!("../../../../docs/INSTALLATION.md")),
-    ("Rust-Neubau", include_str!("../../../README.md")),
 ];
 
 fn warn_color() -> Color32 {
@@ -232,24 +230,6 @@ pub fn profile_editor(app: &mut DeckelApp, ui: &mut Ui) {
     }
 }
 
-/// Simulation scenario extra: recording for the replay scenario.
-pub fn replay_selection(app: &mut DeckelApp, ui: &mut Ui) {
-    if app.config.simulation_scenario != REPLAY_SCENARIO_ID {
-        return;
-    }
-    ui.horizontal_wrapped(|ui| {
-        let file = if app.config.simulation_replay_file.is_empty() {
-            "keine (Beispielprogramm)".to_string()
-        } else {
-            app.config.simulation_replay_file.clone()
-        };
-        ui.label(format!("Aufzeichnung: {file}"));
-        if ui.add_enabled(!app.busy(), screen_key("Aufzeichnung wählen")).clicked() {
-            app.push(Action::ReplayFileDialog);
-        }
-    });
-}
-
 // ------------------------------------------------------------- diagnostics
 
 pub fn diagnostics_tools(app: &mut DeckelApp, ui: &mut Ui) {
@@ -333,7 +313,7 @@ pub fn diagnostics_tools(app: &mut DeckelApp, ui: &mut Ui) {
 
 pub fn commissioning_page(app: &mut DeckelApp, ui: &mut Ui) {
     ui.label(
-        RichText::new("Dokumentiert, was der Bediener geprüft hat - DeckelLink ändert hier keine Maschineneinstellungen. Ergebnisse im Realbetrieb werden automatisch eingetragen.")
+        RichText::new("Dokumentiert, was der Bediener geprüft hat - DeckelLink ändert hier keine Maschineneinstellungen. Ergebnisse an der Maschine werden automatisch eingetragen.")
             .color(DIM),
     );
     ui.add_space(6.0);

@@ -22,6 +22,7 @@ pub enum TaskKind {
     ParamWrite,
     Loopback,
     FormatDetect,
+    Capture,
 }
 
 impl TaskKind {
@@ -34,6 +35,7 @@ impl TaskKind {
             TaskKind::ParamWrite => "Parameter schreiben",
             TaskKind::Loopback => "Loopback-Test",
             TaskKind::FormatDetect => "Datenformat mitlesen",
+            TaskKind::Capture => "Mitschnitt",
         }
     }
 }
@@ -55,6 +57,7 @@ pub enum Outcome {
     ParamsWritten(SendResult),
     Loopback(LoopbackResult),
     Format(Result<(usize, FormatGuess), UserFacingError>),
+    Captured(Result<deckellink_core::diagnostics::Recording, UserFacingError>),
 }
 
 #[derive(Debug)]

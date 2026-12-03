@@ -19,7 +19,7 @@ Diese Regeln gelten dauerhaft für alle Änderungen in diesem Repository.
 - Kein automatisches Senden beim Programmstart oder nach Dateiauswahl; Bestätigung unmittelbar vor jedem Transfer.
 - **Originaldateien niemals verändern.** Transformationen erzeugen separate Daten.
 - **Keine stillen Dateiüberschreibungen** (`storage/files.py`: `write_new_file`, `unique_path`; vor Ersetzen Backup).
-- Reale Übertragung und Simulation müssen **optisch eindeutig** unterscheidbar sein.
+- Rust-Oberfläche: kein Simulationsmodus (Entscheidung des Benutzers vom 2026-12-03); die eingebaute Test-CNC ist nur für automatische Tests und den Selbsttest da und darf in der Oberfläche nicht erreichbar sein. Ohne eingestellte Schnittstelle ist jede Übertragung gesperrt.
 - **Keine NC-Dateiinhalte in Standardlogs.** Rohdatenprotokoll nur nach expliziter Aktivierung.
 
 ## DIALOG 11
@@ -32,7 +32,7 @@ Diese Regeln gelten dauerhaft für alle Änderungen in diesem Repository.
 ## Rust-Neubau (`rust/`)
 - Vom Benutzer freigegeben (2026-11-26): schrittweiser Neubau in Rust für maximale Stabilität; die Python-Version bleibt bis zur Gleichwertigkeit bestehen. Alle Sicherheitsregeln oben gelten unverändert auch für Rust.
 - Vom Benutzer entschieden (2026-11-28): **Neue Funktionen nur noch in Rust.** Die Python-Version ist eingefroren und bleibt Referenz für den gemeinsamen Kern (NC-Prüfung, Übertragung, LSV2, Parameter, Diagnose, Simulator, Programmverwaltung). Fehlerkorrekturen im gemeinsamen Kern weiterhin in beiden Versionen.
-- Schwerpunkt der Anwendung: Programm- und Werkzeugverwaltung (Startseite), dazu Maschinenparameter, Fehlerhilfe (geführte Störungssuche, eigene Tabelle der Steuerungsmeldungen ohne erfundene Herstellerangaben) und Nachladebetrieb.
+- Vom Benutzer entschieden (2026-12-03): **Nur das Wesentliche.** Programme sauber auslesen und einlesen, Maschinenparameter, Werkzeuge (Werkzeugtabelle, Werkzeugdatei, CamCraft-Austausch), Nachladebetrieb, Grafik-Simulator sowie Debug-Werkzeuge (Mitschnitt aller empfangenen Daten, Terminal, Diagnose). Programmverwaltung, 3D-Werkzeuge, Halter, Standzeit, Schnittdaten, Einrichteblatt, Fehlerhilfe und Datensicherung wurden entfernt. Anleitungen des Benutzers sollen später in die Hilfe kommen.
 - Kernbibliothek ohne `unsafe`, ohne `unwrap`/`expect`/`panic`/ungeprüfte Indizes (Workspace-Lints); Fehler als Werte mit deutscher Meldung.
 - Mitgelieferte Profile nur in `src/deckellink/resources/profiles/` pflegen (Rust bindet sie ein).
 - Der gemeinsame Kern muss mit Python übereinstimmen: `python tools/rust_parity.py` (nach `cargo build --release`) muss 0 Abweichungen melden.

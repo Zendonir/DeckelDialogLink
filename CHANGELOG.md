@@ -2,6 +2,16 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.10.0-alpha.1] – 2026-12-03
+
+### Geändert (Rust): schlank auf das Wesentliche
+- **Kein Simulationsmodus mehr.** DeckelLink arbeitet immer mit der eingestellten Schnittstelle. Die Kopfleiste zeigt sie grün an oder orange „KEINE SCHNITTSTELLE“; ohne Schnittstelle ist jede Übertragung gesperrt. Die Option `--simulate` entfällt. (Eine eingebaute Test-CNC gibt es nur noch für die automatischen Tests und den Selbsttest.)
+- **Neue Seitentasten:** 1 Auslesen (CNC → PC, Startseite), 2 Einlesen / Nachladen, 3 Empfangene Dateien, 4 Maschinenparameter, 5 Werkzeuge, 6 Terminal / Mitschnitt, 7 Einstellungen, 8 Protokoll; Hilfsfunktionen Grafik, Diagnose, Inbetriebnahme, Hilfe.
+- **Neu: Mitschnitt** (Seite 6, F1): öffnet die Schnittstelle mit dem aktiven Profil und schreibt jedes empfangene Byte sofort in eine neue Datei `raw/Mitschnitt_<Zeit>.bin`, dazu eine lesbare Hex-Ansicht `.hex.txt`. Es wird nichts gesendet; F8 stoppt, F4 öffnet den Ordner. Zum Herausfinden, was die Steuerung wirklich schickt.
+- **Werkzeuge:** schlichte Werkzeugtabelle (Liste und Eingabemaske), Vorlage der Werkzeugdatei, Reiter CamCraft. „Werkzeugdatei erzeugen“ legt die Datei im Export-Ordner an und lädt sie zum Senden (mit Warnhinweis im Bestätigungsdialog).
+- **Entfernt:** Programmverwaltung (Suche, Freigabe, Einrichteblatt, Versionsvergleich), 3D-Werkzeugdarstellung, SK40-Halter, Standzeit, Schnittdaten-Rechner, Fehlerhilfe/Steuerungsmeldungen, Datensicherung als ZIP. Vorhandene Dateien dieser Funktionen im Datenordner bleiben unangetastet liegen.
+- Hilfe: eigene Anleitung „Werkzeuge und CamCraft“ (`docs/TOOLS.md`).
+
 ## [Rust 0.9.0-alpha.6] – 2026-12-02
 
 ### Neu (Rust): Werkzeugaustausch mit CamCraft

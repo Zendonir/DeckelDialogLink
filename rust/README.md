@@ -29,18 +29,13 @@ rust/
                             (difflib), Schreibsperren (mod.rs), Lesen/Schreiben (transfer), Archiv (archive)
     storage.rs              SHA-256, exklusives Anlegen, atomares Schreiben (nie still überschreiben)
     appdata.rs              Datenordner, settings.json und Empfangsarchiv (kompatibel zur Python-Version)
-    scenarios.rs            Simulationsszenarien (gleiche IDs und Texte wie Python)
-    library.rs              Programmverwaltung (Versionen, Papierkorb; gleiches Ordnerformat wie Python)
+    scenarios.rs            Test-CNC-Szenarien (nur für automatische Tests und den Selbsttest)
+    library.rs              Bibliotheksformat der Python-Version (nur noch für den Gleichwertigkeitstest)
     runtime.rs              Laufzeitverlauf und lernender Korrekturfaktor der Schätzung
-    machine_messages.rs     eigene Tabelle der Steuerungsmeldungen (Fehlerhilfe)
-    troubleshoot.rs         geführte Störungssuche (Entscheidungsbaum)
-    tooldb.rs               Werkzeugtabelle tools.json, Prüfung, Werkzeugdatei aus Vorlage (nicht verifiziert)
-    toolmodel.rs            Werkzeugarten, SK40-Halter (holders.json, Vorlagen), Profile für die 3D-Ansicht
-    toolusage.rs            Standzeit: Einsatzzeit je Werkzeug aus der Simulation, Nachschliffe (tool_usage.json)
-    cutting.rs              Schnittdaten-Tabelle (cutting_data.json) und Rechner S/F
-    proginfo.rs             Suchfelder, Freigabestatus, Einrichteblatt und Fotos je Programm (library/info, library/files)
-    textdiff.rs             Zeilenvergleich zweier Programmstände (Myers)
-    databackup.rs           Datensicherung des Datenordners als ZIP und Wiederherstellung
+    tooldb.rs               Werkzeugtabelle tools.json, Prüfung, Werkzeugdatei aus Vorlage und Einlesen
+                            einer Werkzeugdatei der Steuerung mit derselben Vorlage (Format nicht verifiziert)
+    toolmodel.rs            Werkzeugarten
+    camcraft.rs             Austausch mit CamCraft (*.camtools): Einlesen, gemessene Längen zurückschreiben
     sim/                    DIALOG-11-Simulator: Syntax, Rechenausdrücke, Geometrie, Interpreter,
                             Zyklen G81-G89, Wiedergabe, Menübaum, Befehlsübersicht
   crates/deckellink-cli/    Kommandozeile
@@ -51,77 +46,40 @@ rust/
     logic.rs                Sperren (Gates), Anzeigehilfen, Transportauswahl
 ```
 
-## Oberfläche (Etappe 4)
+## Oberfläche
 
-`deckellink` (unter Windows `deckellink.exe`) ist die Oberfläche in Rust. Sie hat dieselben Seiten wie die Python-Version: Übertragen, Empfangen, NC-Programme, Maschinenparameter, Terminal, Diagnose, Einstellungen und Protokoll.
+`deckellink` (unter Windows `deckellink.exe`) ist bewusst schlank gehalten (Entscheidung des Benutzers vom 03.12.2026): Daten sauber auslesen und einlesen, Maschinenparameter, Werkzeuge (mit CamCraft), Nachladebetrieb, Grafik-Simulator und Debug-Werkzeuge. Einen Simulationsmodus gibt es nicht mehr – das Programm arbeitet immer mit der eingestellten Schnittstelle.
 
-Datenordner, `settings.json`, Empfangsarchiv und Parameterarchiv sind dieselben wie in der Python-Version. Beide Versionen können deshalb während der Übergangszeit nebeneinander benutzt werden.
+**Seitentasten:**
+1. **Auslesen (CNC → PC)** – Startseite. F1 Empfang starten, dann an der CNC die Ausgabe auslösen. Jede empfangene Datei wird neu gespeichert (nie überschrieben), die Rohbytes zusätzlich unter `raw/`.
+2. **Einlesen / Nachladen** – Datei öffnen, prüfen, mit Bestätigung an die Maschine senden; Nachladebetrieb (nur LSV2-Profil) mit Live-Ansicht und Laufzeit.
+3. **Empfangene Dateien** – Empfangsarchiv; jede Datei kann zum Senden geladen werden.
+4. **Maschinenparameter** – Auslesen und Schreiben mit allen Schreibsperren.
+5. **Werkzeuge** – Werkzeugtabelle, Vorlage der Werkzeugdatei (Format nicht verifiziert), Reiter CamCraft.
+6. **Terminal / Mitschnitt** – F1 MITSCHNITT schreibt alles, was an der Schnittstelle ankommt, sofort in eine neue Datei `raw/Mitschnitt_<Zeit>.bin` (dazu eine Hex-Ansicht `.hex.txt`). Es wird nichts gesendet; F8 stoppt.
+7. **Einstellungen** – Schnittstelle (COM-Port, TCP, RFC 2217), Profile, Rohdatenprotokoll.
+8. **Protokoll**
 
-Diese Sicherheitsregeln gelten wie in Python:
-- Nach der Installation startet das Programm im Simulationsmodus.
-- Simulation und Realbetrieb sind deutlich zu unterscheiden. Bei Simulation sind Banner und Startknopf gelb mit schwarzem Rahmen, im Realbetrieb dunkelrot. Der Wechsel in den Realbetrieb muss eigens bestätigt werden.
-- Gesendet wird erst nach einem Bestätigungsdialog unmittelbar vor der Übertragung. Darin stehen Datei, Profil, Schnittstelle, Aufbereitung und bestätigte Warnungen. Im Realbetrieb kommt der Sicherheitshinweis dazu.
-- Der Nachladebetrieb ist nur mit einem LSV2-Profil möglich und verlangt zusätzlich die Bestätigung „Maschine bei Störungen an der CNC anhalten“.
-- Alle Port-Zugriffe laufen in einem Hintergrund-Thread. Die Oberfläche friert deshalb nie ein, und „Abbrechen“ wirkt sofort.
-- Stürzt der Hintergrundvorgang ab, wird das als Fehler gemeldet. Das Programm selbst läuft weiter.
-- Maschinenparameter: Es gelten alle Schreibsperren aus Etappe 3. Die Freischaltung gilt nur für die laufende Sitzung.
+**Hilfsfunktionen:** GRAFIK (DIALOG-11-Grafik-Simulator, rein offline), DIAGNOSE (Loopback-Test, Datenformat mitlesen, Diagnosepaket), INBETRIEBN. (Inbetriebnahme-Assistent), HILFE (eingebaute Anleitungen).
 
-**Aufbau:** wie in der Python-Version, der Arbeitsbereich ist der Bedienung der DIALOG 11 nachempfunden. Die Gestaltung ist eine eigene, keine Kopie des Originalbildschirms.
-- Oben Menüleiste (Datei, Ansicht, Werkzeuge, Hilfe) und Kopfleiste. Die Kopfleiste zeigt Maschine, Status, Schnittstelle, Profil sowie das Betriebsart-Banner: Simulation gelb mit schwarzem Strichrahmen, Realbetrieb dunkelrot.
-- Links stehen die nummerierten Seitentasten 1–8 in der Reihenfolge der Python-Version, darunter die Hilfsfunktionen HELP und Inbetriebnahme.
-- In der Mitte liegt der dunkle Bildschirm. Oben zeigt die gelbe Betriebsartenanzeige z. B. `1 ÜBERTRAGEN › BEREIT ZUM SENDEN`, darunter folgen umrahmte Anzeigebereiche in Monospace-Schrift.
-- Unter dem Bildschirm liegen die Softkeys F1–F8 mit den Aktionen der jeweiligen Seite. Sie sind auch über die Tasten F1–F8 bedienbar.
-  - Übertragungstasten sind in der Simulation gelb, im Realbetrieb dunkelrot.
-  - Jede Übertragung führt weiterhin über den Bestätigungsdialog.
-- Tastatur:
-  - Esc bricht einen laufenden Vorgang ab.
-  - Strg+1…8 wählt eine Seite.
-  - Strg+O öffnet eine Datei.
-  - Strg+Plus, Strg+Minus und Strg+0 ändern die Schriftgröße.
-- Schriften: Inter und JetBrains Mono, eingebettet, siehe `crates/deckellink-gui/assets/fonts`.
+Die Kopfleiste zeigt die eingestellte Schnittstelle grün, oder orange „KEINE SCHNITTSTELLE“, solange keine gewählt ist – dann ist jede Übertragung gesperrt.
 
-Außerdem enthält die Oberfläche:
-- **Profileditor:** Mitgelieferte Profile werden nie überschrieben; beim Speichern entsteht ein Benutzerprofil. Technische Änderungen setzen den Status auf „nicht verifiziert“. Kopieren, Löschen (mit Sicherung), Import und Export sind möglich.
-- **Diagnose:**
-  - Loopback-Test mit vier Prüfmustern.
-  - Datenformat mitlesen: Es wird nur empfangen, nie gesendet. Die Auswertung schätzt Parität und Datenbits.
-  - Diagnosepaket als ZIP mit maskierten Pfaden; NC-Dateien sind nur auf Wunsch dabei.
-- **Simulationsszenario „Aufzeichnung abspielen“** mit echten Rohdaten.
-- **Inbetriebnahme-Assistent:**
-  - 14 Schritte, Stand je Profil, Protokoll als Markdown.
-  - „Verifiziert“ lässt sich nur setzen, wenn alle Pflichtschritte erledigt sind und ein Prüfer eingetragen ist; dabei entsteht eine Profilkopie.
-  - Ergebnisse aus dem Realbetrieb werden automatisch eingetragen.
-- **Hilfe:** Die Dokumentation aus `README.md` und `docs/` ist ins Programm eingebaut.
-- **Drag & Drop:** Eine Datei auf das Fenster ziehen lädt sie, gesendet wird nichts.
+**Sicherheitsregeln (unverändert):**
+- Gesendet wird erst nach einem Bestätigungsdialog unmittelbar vor der Übertragung (Datei, Profil, Schnittstelle, Aufbereitung, Sicherheitshinweis).
+- Der Nachladebetrieb ist nur mit einem LSV2-Profil möglich und verlangt zusätzlich die Bestätigung „Maschine bei Störungen an der CNC anhalten“; DeckelLink startet nie die Bearbeitung.
+- Alle Port-Zugriffe laufen in einem Hintergrund-Thread; „Abbrechen“ wirkt sofort.
+- Maschinenparameter: alle Schreibsperren; die Freischaltung gilt nur für die laufende Sitzung.
+- Originaldateien werden nie verändert, nichts wird still überschrieben.
 
-- **DIALOG-11-Simulator** (Taste „DIALOG-11-SIMULATOR“, Menü Werkzeuge oder Softkey „SIMULIEREN“ auf der Seite Übertragen):
-  - Betriebsartentasten 1 HANDFAHREN, 2 AUTOMATIK, 3 PROGRAMM und Hilfsbetriebsarten MODE, INFO, HELP, EDIT, GRAF, DIA; die Softkeys F1–F8 folgen dem Menübaum der Steuerung.
-  - Programmliste mit markiertem Satz, Werkzeugbahn in XY, XZ, YZ und 3D (Zoom, Verschieben, Drehen), Istwert und Restweg, Modalliste, Meldungen, Werkzeug- und Nullpunkttabelle, Parametertabelle, Befehlsübersicht.
-  - Testlauf mit Zyklus-Start/-Stopp, Einzelsatz, Tempo und Zeitleiste; Handfahren und FAHREN nur im Simulator; Editieren mit DIA-Eingabe, Suchen, Ersetzen, Kopieren, Schieben.
-  - Rein offline: kein Port, keine Übertragung. Die Originaldatei wird nie verändert; „Als neue Datei“ legt nur neue Dateien an.
+Bedienung: Softkeys F1–F8 (auch über die Tasten F1–F8), Esc bricht ab, Strg+1…8 wählt eine Seite, Strg+O öffnet eine Datei, Strg+Plus/Minus/0 ändern die Schriftgröße. Eine Datei auf das Fenster ziehen lädt sie (gesendet wird nichts).
 
-- **Aufbau:** Seitentasten 1 Programmverwaltung (Startseite), 2 Werkzeuge, 3 Übertragen (Senden, Nachladebetrieb), 4 Empfangen, 5 Maschinenparameter, 6 Fehlerhilfe, 7 Einstellungen, 8 Protokoll; Hilfsfunktionen Simulator, Terminal, Diagnose, Empfangsarchiv, Help, Inbetriebnahme. Empfangene Programme landen automatisch auch in der Programmverwaltung.
-- **Fehlerhilfe** (Seite 6): geführte Störungssuche (Entscheidungsbaum `troubleshoot.rs`) und eigene Tabelle der Steuerungsmeldungen (`machine_messages.json`, startet leer – keine erfundenen Herstellerangaben).
-- **Programmverwaltung** (Seitentaste 1):
-  - Programme, Makros und Werkzeugdateien importieren; jede Änderung legt eine neue Version an, Löschen verschiebt in den Papierkorb (`library/deleted`).
-  - Angaben (Name, Art, Nummer, Beschreibung), Vorschau, Werkzeugprüfung gegen die Werkzeugtabelle, frühere Versionen wiederherstellen.
-  - „Zum Senden laden“ und „Nachladebetrieb“ laden nur auf die Seite Übertragen; gesendet wird erst nach der Bestätigung. Werkzeugdateien bekommen dort einen deutlichen Warnhinweis.
-  - „Im Simulator ansehen/bearbeiten“; bearbeitete Programme werden als neue Version gespeichert.
-- **Werkzeugtabelle** (`tools.json`, Sicherung vor jedem Speichern) für Simulator und Werkzeugprüfung; Werkzeugdatei nur aus einer selbst eingerichteten Vorlage (Format der DIALOG 11 nicht verifiziert).
-- **Programmverwaltung:** Suche (auch nach Werkzeug und im Programmtext), Schlagworte, Kunde/Teil/Werkstoff, Freigabestatus je Programmstand, Einrichteblatt mit Fotos, Rüstliste und HTML-Druckansicht, Versionsvergleich nebeneinander.
-- **Standzeit und Schnittdaten:** Einsatzzeit je Werkzeug (aus Simulation und Nachladebetrieb), Grenze mit Warnung, Nachschliff-Verlauf; Schnittdaten-Rechner mit eigener Tabelle (Startwerte ohne Gewähr).
-- **Datensicherung** des ganzen Datenordners als ZIP und Wiederherstellung (Menü Datei); Meldung am Ende von Nachladebetrieb und langen Übertragungen.
-- **Werkzeugverwaltung mit 3D-Ansicht:** Liste, Eingabemaske und drehbare 3D-Darstellung des Werkzeugs im SK40-Halter mit Maßlinien und berechneten Daten (L = A + Auskraglänge, vc, fz). 14 Werkzeugarten; 14 SK40-Haltervorlagen in `holders.json`, frei anpassbar (nur der Steilkegel ist genormt, übrige Maße typische Werte, Darstellung schematisch).
-- **Windows-Installer** `installer/deckellink-rust.iss` (siehe `docs/INSTALLATION.md`), Selbsttest `deckellink --smoke-test`.
-
-- **Nachladebetrieb live:** Die Seite Übertragen zeigt das ganze Programm mit dem zuletzt angeforderten Satz und der Werkzeugbahn (Übertragungsstand, nicht Maschinenposition), dazu die Laufzeit (verstrichen, voraussichtlich gesamt/noch, am Ende tatsächlich und Abweichung). Die Schätzung lernt aus jedem vollständigen Lauf (`runtime.rs`, `runtime_history.json`; Median-Faktor, Simulation und Realbetrieb getrennt).
-- **Übertragung mitverfolgen:** Der Simulator zeigt beim Senden des geöffneten Programms den übertragenen Stand (nur Anzeige, nicht die Maschinenposition).
+**Windows-Installer** `installer/deckellink-rust.iss` (siehe `docs/INSTALLATION.md`), Selbsttest `deckellink --smoke-test` (arbeitet mit einer eingebauten Test-CNC, öffnet keinen Port).
 
 Release: Workflow `.github/workflows/rust-release.yml` (Tag `rust-v<Version>` = Version in `rust/Cargo.toml`) baut Installer, portables ZIP und Prüfsummen und veröffentlicht ein Vorabrelease.
 
 Tests:
 - `tests/flows.rs` prüft die Abläufe ohne Fenster: Jedes Bild wird mit egui gezeichnet, die Aktionen sind dieselben wie bei den Schaltflächen.
-- Geprüft werden Senden mit und ohne Bestätigung, Abbruch, Empfang ohne Überschreiben, Nachladebetrieb, alle Parameter-Schreibsperren und der Wechsel der Betriebsart.
+- Geprüft werden Senden mit und ohne Bestätigung, Abbruch, Empfang ohne Überschreiben, Mitschnitt, Nachladebetrieb, alle Parameter-Schreibsperren, Sperre ohne Schnittstelle und der CamCraft-Austausch. Dafür ersetzt eine eingebaute Test-CNC die Schnittstelle; in der Oberfläche ist sie nicht erreichbar.
 
 Unter Linux braucht das Fenster zur Laufzeit `libxkbcommon-x11`. Unter Windows sind keine zusätzlichen Bibliotheken nötig.
 

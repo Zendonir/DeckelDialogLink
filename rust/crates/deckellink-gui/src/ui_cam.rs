@@ -6,7 +6,6 @@ use std::path::Path;
 use egui::{RichText, ScrollArea, Ui};
 
 use deckellink_core::camcraft::LengthTarget;
-use deckellink_core::library::EntryKind;
 use deckellink_core::sim::py_g;
 use deckellink_core::toolmodel::ToolKind;
 
@@ -42,8 +41,8 @@ fn import_box(app: &mut DeckelApp, ui: &mut Ui) {
         ui.label(
             RichText::new(
                 "CamCraft-Export (*.camtools) wählen. Nummer = Zahl vor dem „|“ im Namen, dazu Art, Ø, Schneidenlänge, \
-                 Auskragung, Schaft, Schneiden, F/S, Schneidstoff, Bemerkungen und – wenn erkennbar – der SK40-Halter. \
-                 Gemessene Längen L und Standzeitdaten bleiben erhalten. Die Datei selbst wird nicht verändert.",
+                 Auskragung, Schneiden, F/S und Bemerkungen. Bereits gemessene Längen L bleiben erhalten. Die Datei \
+                 selbst wird nicht verändert.",
             )
             .color(DIM),
         );
@@ -55,13 +54,13 @@ fn import_box(app: &mut DeckelApp, ui: &mut Ui) {
         let Some(preview) = app.lib.cam.preview.clone() else { return };
         ui.label(RichText::new(format!("Vorschau: {}", preview.source.display())).monospace().color(CYAN));
         ScrollArea::vertical().id_salt("cam-import").max_height(320.0).show(ui, |ui| {
-            egui::Grid::new("cam-import-grid").num_columns(8).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
-                head(ui, &["T", "Bezeichnung", "Art", "Ø", "Schneide", "Auskragung", "Halter", "Status"]);
+            egui::Grid::new("cam-import-grid").num_columns(7).striped(true).spacing([12.0, 3.0]).show(ui, |ui| {
+                head(ui, &["T", "Bezeichnung", "Art", "Ø", "Schneide", "Auskragung", "Status"]);
                 for row in &preview.rows {
                     let Some(imported) = &row.imported else {
                         ui.label("?");
                         ui.label(RichText::new(&row.name).monospace().color(TEXT));
-                        for _ in 0..5 {
+                        for _ in 0..4 {
                             ui.label("");
                         }
                         if let RowState::Invalid(err) = &row.state {
@@ -80,11 +79,6 @@ fn import_box(app: &mut DeckelApp, ui: &mut Ui) {
                     ui.label(RichText::new(py_g(tool.diameter)).monospace().color(TEXT));
                     ui.label(RichText::new(py_g(tool.cut_length)).monospace().color(TEXT));
                     ui.label(RichText::new(py_g(tool.stick_out)).monospace().color(TEXT));
-                    ui.label(
-                        RichText::new(if tool.holder_id.is_empty() { "–" } else { tool.holder_id.as_str() })
-                            .monospace()
-                            .color(if tool.holder_id.is_empty() { ORANGE } else { DIM }),
-                    );
                     let (text, color) = match &row.state {
                         RowState::New => ("neu".to_string(), GREEN),
                         RowState::Same => ("unverändert".to_string(), DIM),
@@ -144,17 +138,18 @@ fn measured_box(app: &mut DeckelApp, ui: &mut Ui) {
         ui.label(
             RichText::new(
                 "Längen an der Steuerung messen, die Werkzeugdatei ausgeben und auf der Seite Empfangen aufnehmen. \
-                 Hier die empfangene Datei wählen: die Längen L (optional R) werden mit der Werkzeugtabelle verglichen \
+                 Hier die empfangene Datei wählen (Empfangsarchiv): die Längen L (optional R) werden mit der Werkzeugtabelle verglichen \
                  und nach Bestätigung übernommen.",
             )
             .color(DIM),
         );
+        // the latest received files (receive archive)
         let tool_files: Vec<(String, std::path::PathBuf)> = app
-            .lib
-            .entries
+            .archive
             .iter()
-            .filter(|e| e.kind == EntryKind::Tools)
-            .map(|e| (e.name.clone(), e.path.clone()))
+            .filter(|p| p.folder == "received")
+            .take(4)
+            .map(|p| (p.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), p.path.clone()))
             .collect();
         ui.horizontal_wrapped(|ui| {
             if ui.add(screen_key("Datei wählen …")).clicked() {
@@ -163,7 +158,7 @@ fn measured_box(app: &mut DeckelApp, ui: &mut Ui) {
                 }
             }
             for (name, path) in &tool_files {
-                if ui.button(format!("aus Programmverwaltung: {name}")).clicked() {
+                if ui.button(format!("empfangen: {name}")).clicked() {
                     cam(app, CamAction::OpenMeasured(path.clone()));
                 }
             }
@@ -253,10 +248,6 @@ fn write_box(app: &mut DeckelApp, ui: &mut Ui) {
             .color(ORANGE),
         );
         ui.checkbox(&mut app.lib.cam.options.diameter, "auch den Durchmesser der Werkzeugtabelle eintragen");
-        ui.checkbox(
-            &mut app.lib.cam.options.add_holder,
-            "fehlende Halterangaben in CamCraft ergänzen (Halter und Ausspannlänge A aus DeckelLink)",
-        );
         ui.horizontal(|ui| {
             if ui.add(screen_key("Vorschau")).clicked() {
                 cam(app, CamAction::PreviewBack);

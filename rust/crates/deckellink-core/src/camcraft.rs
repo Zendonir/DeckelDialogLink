@@ -21,7 +21,7 @@ use serde_json::{json, Map, Value};
 use crate::library::iso_seconds;
 use crate::storage::{atomic_write, unique_path, write_new_file};
 use crate::tooldb::Tool;
-use crate::toolmodel::{Holder, HolderKind, ToolKind};
+use crate::toolmodel::ToolKind;
 
 pub const FORMAT: &str = "camcraft-tools";
 pub const DIR: &str = "camcraft";
@@ -125,43 +125,6 @@ pub fn kind_of(kind: &str, corner_r: f64, tip_angle: f64) -> ToolKind {
     }
 }
 
-/// Holder of the holder table that matches a CamCraft holder text ("SK40 Weldon 16 mm").
-pub fn match_holder<'a>(entry: &str, holders: &'a [Holder]) -> Option<&'a Holder> {
-    let lower = entry.to_lowercase();
-    if lower.is_empty() {
-        return None;
-    }
-    if let Some(exact) = holders.iter().find(|h| h.name.to_lowercase() == lower || h.id.to_lowercase() == lower) {
-        return Some(exact);
-    }
-    let kind = if lower.contains("weldon") {
-        HolderKind::Weldon
-    } else if lower.contains("schrumpf") || lower.contains("shrink") {
-        HolderKind::Shrink
-    } else if lower.contains("hydro") || lower.contains("dehn") {
-        HolderKind::Hydraulic
-    } else if lower.contains("bohrfutter") || lower.contains("drill chuck") {
-        HolderKind::DrillChuck
-    } else if lower.contains("aufsteck") || lower.contains("shell") {
-        HolderKind::ShellMill
-    } else if lower.contains("gewinde") || lower.contains("tapping") {
-        HolderKind::Tapping
-    } else if lower.contains("er") {
-        HolderKind::Collet
-    } else {
-        return None;
-    };
-    let numbers: Vec<String> = lower
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|s| !s.is_empty() && *s != "40")
-        .map(str::to_string)
-        .collect();
-    holders.iter().filter(|h| h.kind == kind).find(|h| {
-        let hay = format!("{} {} {}", h.name, h.clamp, h.id).to_lowercase();
-        numbers.iter().all(|n| hay.split(|c: char| !c.is_ascii_digit()).any(|part| part == n))
-    })
-}
-
 /// Result of converting one CamCraft tool.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Imported {
@@ -170,8 +133,8 @@ pub struct Imported {
 }
 
 /// Convert a CamCraft tool into a DeckelLink tool. `existing` is the current entry of the
-/// same number (holder assignment, life limit and a measured length are kept).
-pub fn to_tool(cam: &CamTool, holders: &[Holder], existing: Option<&Tool>) -> Result<Imported, String> {
+/// same number (a measured length L is kept).
+pub fn to_tool(cam: &CamTool, existing: Option<&Tool>) -> Result<Imported, String> {
     let number = cam.number.ok_or_else(|| format!("'{}': keine Werkzeugnummer erkennbar", cam.name))?;
     let d = &cam.definition;
     let mut notes = Vec::new();
@@ -185,14 +148,9 @@ pub fn to_tool(cam: &CamTool, holders: &[Holder], existing: Option<&Tool>) -> Re
     if let Some(v) = num(d, "diameter").filter(|v| *v > 0.0) {
         tool.diameter = v;
     }
-    if let Some(v) = num(d, "shank_d").filter(|v| *v > 0.0) {
-        tool.shank_d = v;
-    }
     if let Some(v) = num(d, "flute_len").filter(|v| *v > 0.0) {
         tool.cut_length = v;
     }
-    tool.corner_radius = corner_r.max(0.0);
-    tool.tip_angle = if tip_angle > 0.0 { tip_angle } else { kind.default_tip_angle() };
     if let Some(v) = num(d, "flutes").filter(|v| *v >= 0.0) {
         #[allow(clippy::cast_possible_truncation)]
         let flutes = v.round() as i64;
@@ -204,12 +162,6 @@ pub fn to_tool(cam: &CamTool, holders: &[Holder], existing: Option<&Tool>) -> Re
     if let Some(v) = num(d, "rpm").filter(|v| *v >= 0.0) {
         tool.speed = v;
     }
-    tool.cutting_material = match text(d, "tool_material").to_lowercase().as_str() {
-        "hss" | "hss-e" | "hsse" | "hss_e" => "HSS".into(),
-        "carbide" | "vhm" | "hm" => "VHM".into(),
-        "insert" | "inserts" => "HM-Wendeplatte".into(),
-        _ => crate::cutting::default_cutting_material(kind).into(),
-    };
     // stick-out: holder projection, else flute + shank length (whole tool)
     let holder = d.get("holder").filter(|h| h.is_object());
     let overall = match (num(d, "flute_len"), num(d, "shank_len")) {
@@ -221,16 +173,8 @@ pub fn to_tool(cam: &CamTool, holders: &[Holder], existing: Option<&Tool>) -> Re
     } else if let Some(total) = overall.filter(|v| *v > 0.0) {
         tool.stick_out = total;
     }
-    if let Some(h) = holder {
-        let entry = text(h, "entry");
-        match match_holder(&entry, holders) {
-            Some(found) => tool.holder_id = found.id.clone(),
-            None if !entry.is_empty() => notes.push(format!("Halter '{entry}' nicht in der Haltertabelle")),
-            None => {}
-        }
-    }
     let mut note_parts = Vec::new();
-    for key in ["part_number", "vendor", "coating"] {
+    for key in ["part_number", "vendor", "tool_material", "coating"] {
         let value = text(d, key);
         if !value.is_empty() {
             note_parts.push(value);
@@ -286,9 +230,6 @@ pub struct WriteBackOptions {
     pub length: LengthTarget,
     /// Also write the diameter of the tool table.
     pub diameter: bool,
-    /// Tools without holder data in CamCraft: add `holder` (entry, gauge_len, projection)
-    /// from the holder assigned in DeckelLink.
-    pub add_holder: bool,
 }
 
 /// One change of a write-back.
@@ -319,7 +260,7 @@ fn set_number(map: &mut Map<String, Value>, key: &str, value: f64) {
 
 /// Build the CamCraft data with the lengths (and optionally diameters) of the tool table.
 /// Tools without a measured length (L = 0) or without a holder in CamCraft stay unchanged.
-pub fn write_back(file: &CamFile, tools: &[Tool], holders: &[Holder], options: WriteBackOptions) -> WriteBack {
+pub fn write_back(file: &CamFile, tools: &[Tool], options: WriteBackOptions) -> WriteBack {
     let mut root = file.root.clone();
     let mut changes = Vec::new();
     let mut skipped = Vec::new();
@@ -351,23 +292,10 @@ pub fn write_back(file: &CamFile, tools: &[Tool], holders: &[Holder], options: W
         if tool.length <= 0.0 {
             continue;
         }
-        let has_holder = definition.get("holder").is_some_and(Value::is_object);
-        if !has_holder {
-            let own = holders.iter().find(|h| h.id == tool.holder_id).filter(|_| options.add_holder);
-            let Some(own) = own else {
-                skipped.push(format!(
-                    "T{number}: in CamCraft ohne Halterangaben – Länge nicht übertragen{}",
-                    if options.add_holder { " (in DeckelLink kein Halter zugeordnet)" } else { "" }
-                ));
-                continue;
-            };
-            let mut added = Map::new();
-            added.insert("entry".into(), Value::String(own.name.clone()));
-            set_number(&mut added, "gauge_len", own.gauge_length);
-            definition.insert("holder".into(), Value::Object(added));
-            changes.push(change("holder.gauge_len (ergänzt)", 0.0, own.gauge_length));
-        }
-        let Some(holder) = definition.get_mut("holder").and_then(Value::as_object_mut) else { continue };
+        let Some(holder) = definition.get_mut("holder").and_then(Value::as_object_mut) else {
+            skipped.push(format!("T{number}: in CamCraft ohne Halterangaben – Länge nicht übertragen"));
+            continue;
+        };
         let gauge = holder.get("gauge_len").and_then(Value::as_f64);
         let projection = match options.length {
             LengthTarget::Projection => Some(tool.length),
@@ -463,7 +391,6 @@ pub fn to_text(root: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::toolmodel::default_holders;
 
     const SAMPLE: &str = r#"{
   "format": "camcraft-tools",
@@ -491,23 +418,19 @@ mod tests {
             file.tools.iter().map(|t| t.number).collect::<Vec<_>>(),
             vec![Some(11641), Some(12041), Some(50631)]
         );
-        let holders = default_holders();
-        let first = to_tool(&file.tools[0], &holders, None).unwrap();
+        let first = to_tool(&file.tools[0], None).unwrap();
         assert_eq!(first.tool.name, "Schruppfraeser D16 Z4");
-        assert_eq!(first.tool.holder_id, "SK40-WD16");
         assert!((first.tool.stick_out - 123.0).abs() < 1e-9 && (first.tool.cut_length - 63.0).abs() < 1e-9);
-        assert_eq!(first.tool.cutting_material, "HSS");
         assert!(first.tool.note.contains("309287") && first.tool.problems().is_empty(), "{:?}", first.tool.problems());
-        let second = to_tool(&file.tools[1], &holders, None).unwrap().tool;
-        assert!((second.stick_out - 141.0).abs() < 1e-9 && second.holder_id.is_empty());
-        let third = to_tool(&file.tools[2], &holders, None).unwrap().tool;
+        let second = to_tool(&file.tools[1], None).unwrap().tool;
+        assert!((second.stick_out - 141.0).abs() < 1e-9);
+        let third = to_tool(&file.tools[2], None).unwrap().tool;
         assert_eq!(ToolKind::from_text(&third.kind), ToolKind::ChamferMill);
-        assert_eq!(third.cutting_material, "VHM");
         // measured lengths: T11641 L = 180.5 -> projection 117.5; T12041 has no holder in CamCraft
         let mut tools = vec![first.tool.clone(), second.clone()];
         tools[0].length = 180.5;
         tools[1].length = 200.0;
-        let result = write_back(&file, &tools, &holders, WriteBackOptions::default());
+        let result = write_back(&file, &tools, WriteBackOptions::default());
         assert_eq!(result.changes.len(), 1);
         assert_eq!(result.changes[0].field, "holder.projection");
         assert!((result.changes[0].new - 117.5).abs() < 1e-9);
@@ -519,19 +442,8 @@ mod tests {
         assert_eq!(again.tools[0].definition["cutting_data"], file.tools[0].definition["cutting_data"]);
         let keys: Vec<&String> = again.root.as_object().unwrap().keys().collect();
         assert_eq!(keys, vec!["format", "tools", "units", "version"]);
-        let direct = write_back(
-            &file,
-            &tools,
-            &holders,
-            WriteBackOptions { length: LengthTarget::Projection, diameter: true, add_holder: false },
-        );
+        let direct = write_back(&file, &tools, WriteBackOptions { length: LengthTarget::Projection, diameter: true });
         assert!((direct.changes[0].new - 180.5).abs() < 1e-9);
-        // missing holder data can be added from the DeckelLink holder table
-        tools[1].holder_id = "SK40-WD20".into();
-        let added = write_back(&file, &tools, &holders, WriteBackOptions { add_holder: true, ..Default::default() });
-        assert!(added.skipped.is_empty(), "{:?}", added.skipped);
-        assert_eq!(added.root["tools"][1]["definition"]["holder"]["gauge_len"], json!(63.0));
-        assert_eq!(added.root["tools"][1]["definition"]["holder"]["projection"], json!(137.0));
         assert!(parse("{}").is_err() && parse("{\"format\": \"camcraft-tools\", \"units\": \"inch\"}").is_err());
     }
 

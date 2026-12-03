@@ -1,7 +1,7 @@
 //! GUI-independent presentation logic (unit-testable without widgets): gates, formatting,
 //! loaded programs and the transport factory.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use deckellink_core::appdata::{AppConfig, ConnectionKind};
@@ -13,7 +13,7 @@ use deckellink_core::nc::analyzer::analyze;
 use deckellink_core::nc::transformer::transform;
 use deckellink_core::nc::{AnalysisResult, TransformResult};
 use deckellink_core::parameters::sample_parameters;
-use deckellink_core::scenarios::{get_scenario, lsv2_config_for, REPLAY_SCENARIO_ID, SAMPLE_PROGRAM};
+use deckellink_core::scenarios::{get_scenario, lsv2_config_for, SAMPLE_PROGRAM};
 use deckellink_core::transport::loopback::LoopbackTransport;
 use deckellink_core::transport::lsv2_sim::Lsv2SimulatedCnc;
 use deckellink_core::transport::rfc2217::Rfc2217Transport;
@@ -142,7 +142,7 @@ impl Gate {
     }
 }
 
-const NO_TARGET: &str = "Kein COM-Port gewählt und Simulator nicht aktiv";
+const NO_TARGET: &str = "Kein COM-Port gewählt (unter 7 Einstellungen festlegen)";
 const BUSY: &str = "Ein anderer Vorgang läuft";
 
 pub fn evaluate_send_gate(
@@ -197,22 +197,14 @@ pub enum Purpose {
     ParamWrite,
     Loopback,
     FormatDetect,
+    /// Recording of everything received (terminal page).
+    Capture,
 }
 
 impl Purpose {
     fn receiving(self) -> bool {
-        matches!(self, Purpose::Receive | Purpose::ParamRead)
+        matches!(self, Purpose::Receive | Purpose::ParamRead | Purpose::Capture)
     }
-}
-
-/// Bytes of the recording for the replay scenario (`Ok(None)` if no recording is selected).
-pub fn replay_data(config: &AppConfig) -> Result<Option<Vec<u8>>, String> {
-    if config.simulation_scenario != REPLAY_SCENARIO_ID || config.simulation_replay_file.is_empty() {
-        return Ok(None);
-    }
-    std::fs::read(&config.simulation_replay_file)
-        .map(|data| if data.is_empty() { None } else { Some(data) })
-        .map_err(|e| format!("Aufzeichnung nicht lesbar ({e}) - Beispielprogramm wird verwendet"))
 }
 
 /// Connection target of the real connection ("" if not configured).
@@ -230,16 +222,8 @@ pub fn connection_target(config: &AppConfig) -> String {
     }
 }
 
-/// Label of the port as shown in the header and stored in results.
+/// Label of the configured connection as shown in the header and stored in results.
 pub fn port_label(config: &AppConfig) -> String {
-    if config.simulation_mode {
-        return "SIMULATOR".into();
-    }
-    real_port_label(config)
-}
-
-/// Label of the configured real connection, also while simulation mode is active.
-pub fn real_port_label(config: &AppConfig) -> String {
     let target = connection_target(config);
     match config.connection_kind {
         ConnectionKind::Serial => target,
@@ -248,37 +232,33 @@ pub fn real_port_label(config: &AppConfig) -> String {
     }
 }
 
-/// Create the transport for `purpose`: the simulator in simulation mode, otherwise the configured connection.
-/// `replay` replaces the data the simulated CNC sends (replay scenario).
+/// Create the transport for `purpose`: the configured connection, or with `test_machine`
+/// (automated tests and the self test only) the built-in test CNC of that scenario.
 pub fn make_transport(
     config: &AppConfig,
     profile: &Profile,
     purpose: Purpose,
-    replay: Option<&[u8]>,
+    test_machine: Option<&str>,
 ) -> Box<dyn Transport> {
     let mut serial = profile.serial.clone();
     if purpose == Purpose::FormatDetect {
         serial = capture_settings(&serial);
     }
-    if config.simulation_mode {
+    if let Some(scenario_id) = test_machine {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock::default());
         if purpose == Purpose::Loopback {
             return Box::new(LoopbackTransport::new(serial, clock));
         }
         if purpose == Purpose::FormatDetect {
-            let stream =
-                replay.map_or_else(|| encode_frames_as_8n1(&SAMPLE_PROGRAM.repeat(4), Parity::Even), <[u8]>::to_vec);
+            let stream = encode_frames_as_8n1(&SAMPLE_PROGRAM.repeat(4), Parity::Even);
             let sim = SimulationConfig { machine_program: stream, ..SimulationConfig::default() };
             return Box::new(SimulatedTransport::new(serial, sim, clock));
         }
-        let scenario = get_scenario(&config.simulation_scenario);
-        if profile.protocol.is_lsv2() {
+        let scenario = get_scenario(scenario_id);
+        if profile.protocol.is_lsv2() && purpose != Purpose::Capture {
             let mut lsv2 = lsv2_config_for(&scenario, purpose.receiving(), purpose == Purpose::DripFeed);
             if purpose == Purpose::ParamRead {
                 lsv2.program = sample_parameters();
-            }
-            if let (Some(data), true) = (replay, purpose.receiving()) {
-                lsv2.program = data.to_vec();
             }
             return Box::new(Lsv2SimulatedCnc::new(serial, profile.protocol.clone(), lsv2, clock));
         }
@@ -286,10 +266,7 @@ pub fn make_transport(
         if purpose == Purpose::ParamRead {
             sim.machine_program = sample_parameters();
         }
-        if let (Some(data), true) = (replay, purpose.receiving()) {
-            sim.machine_program = data.to_vec();
-        }
-        if purpose == Purpose::Receive && sim.machine_program.is_empty() {
+        if matches!(purpose, Purpose::Receive | Purpose::Capture) && sim.machine_program.is_empty() {
             sim.machine_program = SAMPLE_PROGRAM.to_vec();
         }
         return Box::new(SimulatedTransport::new(serial, sim, clock));
@@ -301,11 +278,6 @@ pub fn make_transport(
             Box::new(Rfc2217Transport::new(config.network_host.trim(), config.network_port, serial))
         }
     }
-}
-
-/// File name for the simulator sample of a scenario.
-pub fn sample_file(dir: &Path, scenario_id: &str) -> PathBuf {
-    dir.join(format!("SIM_{}.nc", deckellink_core::storage::sanitize_stem(scenario_id, "sample")))
 }
 
 #[cfg(test)]
@@ -351,14 +323,9 @@ mod tests {
     #[test]
     fn targets_and_transports() {
         let p = profile();
-        let mut config = AppConfig::default();
-        assert_eq!(port_label(&config), "SIMULATOR");
-        config.port = "COM7".into();
-        assert_eq!(real_port_label(&config), "COM7");
-        assert!(make_transport(&config, &p, Purpose::Receive, None).is_simulated());
-        config.simulation_mode = false;
-        config.port = "COM3".into();
-        assert_eq!(port_label(&config), "COM3");
+        let mut config = AppConfig { port: "COM7".into(), ..AppConfig::default() };
+        assert_eq!(port_label(&config), "COM7");
+        assert!(make_transport(&config, &p, Purpose::Receive, Some("receive_ok")).is_simulated());
         assert!(!make_transport(&config, &p, Purpose::Send, None).is_simulated());
         config.connection_kind = ConnectionKind::Rfc2217;
         assert_eq!(connection_target(&config), "");

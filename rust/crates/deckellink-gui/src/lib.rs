@@ -8,11 +8,8 @@
 pub mod app;
 pub mod app_extra;
 pub mod applog;
-pub mod backup_app;
-pub mod help_app;
 pub mod lib_app;
 pub mod logic;
-pub mod prog_app;
 pub mod run_app;
 pub mod sim_app;
 pub mod smoke;
@@ -22,11 +19,8 @@ pub mod tool_cam;
 pub mod ui;
 pub mod ui_cam;
 pub mod ui_extra;
-pub mod ui_help;
-pub mod ui_lib;
 pub mod ui_run;
 pub mod ui_sim;
-pub mod ui_tool3d;
 pub mod ui_tools;
 pub mod worker;
 

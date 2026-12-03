@@ -20,5 +20,3 @@ egui = "0.37"
 rfd = "0.18"
 serde_json = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
-egui_extras = { version = "0.37", default-features = false, features = ["file", "image"] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

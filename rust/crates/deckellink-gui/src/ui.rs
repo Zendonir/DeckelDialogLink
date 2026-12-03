@@ -8,12 +8,10 @@ use egui::{Color32, RichText, ScrollArea, Ui, Vec2};
 
 use deckellink_core::appdata::ConnectionKind;
 use deckellink_core::error::UserFacingError;
-use deckellink_core::library::EntryKind;
 use deckellink_core::model::VerificationStatus;
 use deckellink_core::nc::{Finding, Severity};
 use deckellink_core::parameters::{ParameterDiff, PARAMETER_WRITE_NOTICE, WRITE_CONFIRMATION_PHRASE};
 use deckellink_core::profile::safety_warnings;
-use deckellink_core::scenarios::{get_scenario, scenarios};
 use deckellink_core::transfer::{Direction, SendState};
 
 use crate::app::{Action, DeckelApp, Dialog, Page, StatusKind};
@@ -37,26 +35,24 @@ Abbruch in DeckelLink, ein Kabel- oder PC-Fehler unterbricht nur die Datenzufuhr
 sicher angehalten. Halten Sie die Maschine bei Störungen an der Steuerung an. Der PC darf während des \
 Nachladebetriebs nicht in den Energiesparmodus wechseln.";
 
-/// Pages reachable via the numbered keys (order of the Python version).
+/// Pages reachable via the numbered keys.
 pub const NAV_PAGES: [Page; 8] = [
-    Page::Library,
-    Page::Tools,
-    Page::Transfer,
     Page::Receive,
+    Page::Transfer,
+    Page::Programs,
     Page::Parameters,
-    Page::Troubleshoot,
+    Page::Tools,
+    Page::Terminal,
     Page::Settings,
     Page::Log,
 ];
 
 /// Auxiliary functions below the page keys (label, page).
-pub const AUX_PAGES: [(&str, Page); 6] = [
-    ("SIMULATOR", Page::Simulator),
-    ("TERMINAL", Page::Terminal),
+pub const AUX_PAGES: [(&str, Page); 4] = [
+    ("GRAFIK", Page::Simulator),
     ("DIAGNOSE", Page::Diagnostics),
-    ("ARCHIV", Page::Programs),
-    ("HELP", Page::Help),
     ("INBETRIEBN.", Page::Commissioning),
+    ("HILFE", Page::Help),
 ];
 
 pub fn status_color(kind: StatusKind) -> Color32 {
@@ -116,10 +112,10 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
             [
                 key("DATEI\nÖFFNEN", Action::OpenFileDialog, idle),
                 key("PRÜFEN", Action::Recheck, idle && app.program.is_some()),
-                if app.simulation() { key("BEISPIEL-\nPROGRAMM", Action::LoadSample, idle) } else { None },
-                key("EMPFANGEN", Action::Navigate(Page::Receive), true),
+                key("EMPFANGENE\nDATEIEN", Action::Navigate(Page::Programs), true),
+                key("AUSLESEN", Action::Navigate(Page::Receive), true),
                 styled(
-                    if app.simulation() { "SIMULATION\nSTARTEN" } else { "AN MASCHINE\nSENDEN" },
+                    "AN MASCHINE\nSENDEN",
                     Action::RequestSend { drip_feed: false },
                     gate.allowed,
                     KeyStyle::Transfer,
@@ -143,9 +139,9 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
                     enabled: idle,
                     style: KeyStyle::Normal,
                 }),
-                key("PROGRAMM-\nVERWALTUNG", Action::Navigate(Page::Library), true),
-                key("EMPFANGS-\nARCHIV", Action::Navigate(Page::Programs), true),
-                None,
+                key("EMPFANGENE\nDATEIEN", Action::Navigate(Page::Programs), true),
+                key("MITSCHNITT", Action::Navigate(Page::Terminal), true),
+                key("FORMAT\nMITLESEN", Action::StartFormatDetect, app.receive_gate().allowed),
                 None,
                 None,
                 cancel,
@@ -172,14 +168,14 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
             ]
         }
         Page::Terminal => [
+            styled("MITSCHNITT\nSTARTEN", Action::StartCapture, app.receive_gate().allowed, KeyStyle::Transfer),
             key(if app.terminal_hex { "ANZEIGE\nASCII" } else { "ANZEIGE\nHEX" }, Action::ToggleHex, true),
             key("LEEREN", Action::ClearTerminal, true),
+            key("ORDNER\nÖFFNEN", Action::OpenRawFolder, true),
             None,
             None,
             None,
-            None,
-            None,
-            None,
+            styled(if app.busy() { "STOPP" } else { "ABBRUCH" }, Action::Cancel, app.busy(), KeyStyle::Cancel),
         ],
         Page::Diagnostics => {
             let gate = app.receive_gate().allowed;
@@ -197,8 +193,8 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
         Page::Settings => {
             let builtin = app.store.is_builtin(&app.profile.id);
             [
-                key("SIMULATION", Action::SetSimulation, idle && !app.simulation()),
-                key("REAL-\nBETRIEB", Action::RequestRealMode, idle && app.simulation()),
+                key("PORTS\nSUCHEN", Action::RefreshPorts, idle),
+                None,
                 key("PROFIL\nBEARBEITEN", Action::EditProfile, idle && app.extra.draft.is_none()),
                 key("PROFIL\nKOPIEREN", Action::DuplicateProfile, idle),
                 key("PROFIL\nLÖSCHEN", Action::RequestDeleteProfile, idle && !builtin),
@@ -230,8 +226,7 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
                 None,
             ]
         }
-        Page::Library | Page::Tools => library_softkeys(app),
-        Page::Troubleshoot => help_softkeys(app),
+        Page::Tools => tools_softkeys(app),
         Page::Simulator => {
             let mut keys: [Option<Softkey>; 8] = Default::default();
             if let Some(menu) = app.sim.menu() {
@@ -269,109 +264,32 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
     }
 }
 
-fn library_softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
-    use crate::lib_app::{LibAction, LibTab};
-    let idle = !app.busy();
-    match if app.page == Page::Tools { LibTab::Tools } else { LibTab::Programs } {
-        LibTab::Programs => {
-            let entry = app.lib.selected_entry();
-            let has = entry.is_some();
-            let editable = entry.is_some_and(|e| matches!(e.kind, EntryKind::Program | EntryKind::Macro));
-            let drip = entry.is_some_and(|e| e.kind == EntryKind::Program) && app.profile.protocol.is_lsv2();
-            [
-                key("IMPOR-\nTIEREN", Action::Lib(LibAction::Import), true),
-                key("NEUE\nVERSION", Action::Lib(LibAction::NewVersion), has),
-                key("SIMULATOR\nANSEHEN", Action::Lib(LibAction::Simulate { edit: false }), has),
-                key("SIMULATOR\nBEARBEITEN", Action::Lib(LibAction::Simulate { edit: true }), editable),
-                key("ZUM SENDEN\nLADEN", Action::Lib(LibAction::Send { drip_feed: false }), has && idle),
-                if app.profile.protocol.is_lsv2() {
-                    key("NACHLADE-\nBETRIEB", Action::Lib(LibAction::Send { drip_feed: true }), drip && idle)
-                } else {
-                    None
-                },
-                key("PAPIER-\nKORB", Action::Lib(LibAction::RequestDelete), has),
-                key("WERK-\nZEUGE", Action::Navigate(Page::Tools), true),
-            ]
-        }
-        LibTab::Tools => {
-            use crate::tool_app::{ToolAction, ToolsView};
-            let t = |a: ToolAction| Action::Lib(LibAction::Tool(a));
-            match app.lib.tools_view {
-                ToolsView::Tools => {
-                    let has = app.lib.tool_selected.is_some();
-                    [
-                        key("WERKZEUG\nNEU", t(ToolAction::Add), true),
-                        key("KOPIEREN", t(ToolAction::Copy), has),
-                        key("ENTFERNEN", t(ToolAction::Remove), has),
-                        key("SPEICHERN", t(ToolAction::Save), app.tools_dirty()),
-                        key("VERWERFEN", t(ToolAction::Reload), app.tools_dirty()),
-                        key("WZ-DATEI\nERZEUGEN", Action::Lib(LibAction::ToolExport), app.lib.template.configured()),
-                        key("SK40-\nHALTER", t(ToolAction::View(ToolsView::Holders)), true),
-                        key("PRO-\nGRAMME", Action::Navigate(Page::Library), true),
-                    ]
-                }
-                ToolsView::CamCraft => [
-                    None,
-                    None,
-                    None,
-                    key("SPEICHERN", t(ToolAction::Save), app.tools_dirty()),
-                    key("VERWERFEN", t(ToolAction::Reload), app.tools_dirty()),
-                    None,
-                    key("WERK-\nZEUGE", t(ToolAction::View(ToolsView::Tools)), true),
-                    key("PRO-\nGRAMME", Action::Navigate(Page::Library), true),
-                ],
-                ToolsView::Cutting => [
-                    key("ZEILE\nNEU", t(ToolAction::CuttingAdd), true),
-                    None,
-                    None,
-                    key("SPEICHERN", t(ToolAction::CuttingSave), app.cutting_dirty() || app.cutting_table.templates),
-                    key("VERWERFEN", t(ToolAction::CuttingReload), app.cutting_dirty()),
-                    None,
-                    key("WERK-\nZEUGE", t(ToolAction::View(ToolsView::Tools)), true),
-                    key("PRO-\nGRAMME", Action::Navigate(Page::Library), true),
-                ],
-                ToolsView::Holders => {
-                    let has = app.lib.holder_selected.is_some();
-                    [
-                        key("HALTER\nNEU", t(ToolAction::HolderAdd), true),
-                        key("KOPIEREN", t(ToolAction::HolderCopy), has),
-                        key("ENTFERNEN", t(ToolAction::HolderRemove), has),
-                        key("SPEICHERN", t(ToolAction::HolderSave), app.holders_dirty() || app.holder_table.templates),
-                        key("VERWERFEN", t(ToolAction::HolderReload), app.holders_dirty()),
-                        None,
-                        key("WERK-\nZEUGE", t(ToolAction::View(ToolsView::Tools)), true),
-                        key("PRO-\nGRAMME", Action::Navigate(Page::Library), true),
-                    ]
-                }
-            }
-        }
-    }
-}
-
-fn help_softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
-    use crate::help_app::{HelpAction, HelpTab};
-    match app.help.tab {
-        HelpTab::Guide => [
-            key("NEU\nBEGINNEN", Action::Help(HelpAction::Restart), app.help.path.len() > 1),
-            key("ZURÜCK", Action::Help(HelpAction::Back), app.help.path.len() > 1),
-            None,
-            None,
-            key("DIAGNOSE", Action::Navigate(Page::Diagnostics), true),
-            key("PROTOKOLL", Action::Navigate(Page::Log), true),
-            None,
-            key("STEUERUNGS-\nMELDUNGEN", Action::Help(HelpAction::Tab(HelpTab::Messages)), true),
-        ],
-        HelpTab::Messages => [
-            key("MELDUNG\nHINZUFÜGEN", Action::Help(HelpAction::MessageAdd), true),
-            key("SPEICHERN", Action::Help(HelpAction::MessageSave), app.help.dirty),
-            key("VERWERFEN", Action::Help(HelpAction::MessageReload), app.help.dirty),
-            None,
-            None,
-            None,
-            None,
-            key("STÖRUNGS-\nSUCHE", Action::Help(HelpAction::Tab(HelpTab::Guide)), true),
-        ],
-    }
+fn tools_softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
+    use crate::lib_app::LibAction;
+    use crate::tool_app::{ToolAction, ToolsView};
+    let t = |a: ToolAction| Action::Lib(LibAction::Tool(a));
+    let has = app.lib.tool_selected.is_some();
+    let (first, second, third) = match app.lib.tools_view {
+        ToolsView::Tools => (
+            key("WERKZEUG\nNEU", t(ToolAction::Add), true),
+            key("KOPIEREN", t(ToolAction::Copy), has),
+            key("ENTFERNEN", t(ToolAction::Remove), has),
+        ),
+        ToolsView::CamCraft => (None, None, None),
+    };
+    [
+        first,
+        second,
+        third,
+        key("SPEICHERN", t(ToolAction::Save), app.tools_dirty()),
+        key("VERWERFEN", t(ToolAction::Reload), app.tools_dirty()),
+        key("WZ-DATEI\nERZEUGEN", Action::Lib(LibAction::ToolExport), app.lib.template.configured()),
+        match app.lib.tools_view {
+            ToolsView::Tools => key("CAMCRAFT", t(ToolAction::View(ToolsView::CamCraft)), true),
+            ToolsView::CamCraft => key("WERKZEUG-\nTABELLE", t(ToolAction::View(ToolsView::Tools)), true),
+        },
+        key("AUSLESEN", Action::Navigate(Page::Receive), true),
+    ]
 }
 
 const F_KEYS: [egui::Key; 8] = [
@@ -524,17 +442,6 @@ fn menu_bar(app: &mut DeckelApp, ui: &mut Ui) {
                 }
             });
             ui.separator();
-            if ui.add_enabled(idle, egui::Button::new("Datensicherung erstellen …")).clicked() {
-                let name = crate::backup_app::default_backup_name(&app.now());
-                if let Some(path) = rfd::FileDialog::new().add_filter("ZIP", &["zip"]).set_file_name(name).save_file() {
-                    app.push(Action::Backup(crate::backup_app::BackupAction::Create(path)));
-                }
-            }
-            if ui.add_enabled(idle, egui::Button::new("Datensicherung wiederherstellen …")).clicked() {
-                if let Some(path) = rfd::FileDialog::new().add_filter("ZIP", &["zip"]).pick_file() {
-                    app.push(Action::Backup(crate::backup_app::BackupAction::PickRestore(path)));
-                }
-            }
             ui.separator();
             if ui.button("Beenden").clicked() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -559,8 +466,9 @@ fn menu_bar(app: &mut DeckelApp, ui: &mut Ui) {
                 ("Datenformat ermitteln (nur Mitlesen) …", Page::Diagnostics),
                 ("Diagnosepaket exportieren …", Page::Diagnostics),
                 ("Inbetriebnahme-Assistent …", Page::Commissioning),
-                ("Programm- und Werkzeugverwaltung", Page::Library),
-                ("DIALOG-11-Simulator (Grafik, offline) …", Page::Simulator),
+                ("Mitschnitt (alles Empfangene in eine Datei) …", Page::Terminal),
+                ("Werkzeuge / CamCraft …", Page::Tools),
+                ("Grafik-Simulator (Programm am PC ansehen) …", Page::Simulator),
             ] {
                 if ui.button(text).clicked() {
                     app.push(Action::Navigate(page));
@@ -623,7 +531,25 @@ fn header(app: &mut DeckelApp, ui: &mut Ui) {
             ));
         });
         ui.add_space(ui.available_width() - crate::theme::BANNER_WIDTH);
-        mode_banner(ui, app.simulation(), &app.port_label());
+        connection_badge(app, ui);
+    });
+}
+
+/// Interface in the header: the configured port, or a clear note when none is set.
+fn connection_badge(app: &DeckelApp, ui: &mut Ui) {
+    let port = app.port_label();
+    let (fill, title, detail) = if port.trim().is_empty() {
+        (ORANGE, "KEINE SCHNITTSTELLE".to_string(), "unter 7 Einstellungen wählen".to_string())
+    } else {
+        (Color32::from_rgb(0x2f, 0x6f, 0x3a), format!("SCHNITTSTELLE {port}"), app.profile.serial.frame())
+    };
+    egui::Frame::new().fill(fill).corner_radius(3.0).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
+        ui.set_width(crate::theme::BANNER_WIDTH - 24.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.label(bold(&title, 14.0).color(Color32::WHITE));
+            ui.label(RichText::new(detail).size(12.0).color(Color32::WHITE));
+        });
     });
 }
 
@@ -701,7 +627,7 @@ fn screen(app: &mut DeckelApp, ui: &mut Ui) {
             } else {
                 format!("{number}{}  ›  {}", app.page.label().to_uppercase(), sub.to_uppercase())
             };
-            let right = format!("{}  {}", app.profile.serial.frame(), if app.simulation() { "SIM" } else { "REAL" });
+            let right = format!("{}  {}", app.profile.serial.frame(), app.port_label());
             if app.page == Page::Simulator {
                 crate::ui_sim::page(app, ui);
                 return;
@@ -723,9 +649,7 @@ fn screen(app: &mut DeckelApp, ui: &mut Ui) {
                     Page::Commissioning => crate::ui_extra::commissioning_page(app, ui),
                     Page::Help => crate::ui_extra::help_page(app, ui),
                     Page::Simulator => {}
-                    Page::Library => crate::ui_lib::page(app, ui),
-                    Page::Tools => crate::ui_lib::tools_page(app, ui),
-                    Page::Troubleshoot => crate::ui_help::page(app, ui),
+                    Page::Tools => crate::ui_tools::page(app, ui),
                 }
             });
         });
@@ -938,10 +862,6 @@ fn receive_page(app: &mut DeckelApp, ui: &mut Ui) {
                         "Gespeichert",
                         summary.stored_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "-".into()),
                     ),
-                    (
-                        "Programmverwaltung",
-                        summary.library_id.clone().map_or_else(|| "-".into(), |id| format!("übernommen als {id}")),
-                    ),
                 ],
             );
             for note in &summary.notes {
@@ -1099,6 +1019,31 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
 }
 
 fn terminal_page(app: &mut DeckelApp, ui: &mut Ui) {
+    let capturing = app.task.as_ref().is_some_and(|t| t.kind == crate::worker::TaskKind::Capture);
+    screen_box(ui, "Mitschnitt – alles Empfangene in eine Datei", |ui| {
+        ui.label(
+            RichText::new(format!(
+                "F1 öffnet die Schnittstelle mit dem aktiven Profil ({}) und schreibt jedes empfangene Byte sofort in \
+                 eine neue Datei im Ordner raw – unabhängig davon, ob es ein Programm, eine Parameter- oder \
+                 Werkzeugdatei ist. Es wird nichts gesendet. An der CNC die Ausgabe starten, danach F8 STOPP. Zur \
+                 Datei entsteht eine lesbare Hex-Ansicht (.hex.txt). F4 öffnet den Ordner.",
+                app.profile.serial.frame()
+            ))
+            .color(DIM),
+        );
+        if let Some(path) = &app.capture_file {
+            let bytes: usize = if capturing {
+                app.traffic.iter().filter(|t| t.direction == Direction::Rx).map(|t| t.data.len()).sum()
+            } else {
+                std::fs::metadata(path).map_or(0, |m| usize::try_from(m.len()).unwrap_or(0))
+            };
+            let (tone, title) =
+                if capturing { (Tone::Info, "Mitschnitt läuft") } else { (Tone::Ok, "Letzter Mitschnitt") };
+            message(ui, tone, title, |ui| {
+                ui.label(RichText::new(format!("{}  –  {}", path.display(), format_bytes(bytes))).monospace());
+            });
+        }
+    });
     ui.label(RichText::new(format!(
         "{} Einträge (max. {})  |  Anzeige {}  |  Rohdaten gelangen nur bei aktiviertem Rohdatenprotokoll in die Protokolldatei.",
         app.traffic.len(),
@@ -1186,28 +1131,7 @@ fn diagnostics_page(app: &mut DeckelApp, ui: &mut Ui) {
 }
 
 fn settings_page(app: &mut DeckelApp, ui: &mut Ui) {
-    screen_box(ui, "Betriebsart (F1 Simulation, F2 Realbetrieb)", |ui| {
-        if app.simulation() {
-            lamp(ui, YELLOW, "SIMULATION - keine Verbindung zur Maschine");
-            let current = get_scenario(&app.config.simulation_scenario);
-            ui.horizontal(|ui| {
-                ui.label("Szenario:");
-                egui::ComboBox::from_id_salt("scenario").selected_text(current.title).width(440.0).show_ui(ui, |ui| {
-                    for scenario in scenarios() {
-                        if ui.selectable_label(scenario.id == current.id, scenario.title).clicked() {
-                            app.config.simulation_scenario = scenario.id.into();
-                            app.push(Action::SaveConfig);
-                        }
-                    }
-                });
-            });
-            ui.label(RichText::new(format!("{} ({})", current.description, current.kind.label())).color(DIM));
-            crate::ui_extra::replay_selection(app, ui);
-        } else {
-            lamp(ui, RED, &format!("REALBETRIEB - {}", crate::logic::real_port_label(&app.config)));
-        }
-    });
-    screen_box(ui, "Verbindung für den Realbetrieb", |ui| {
+    screen_box(ui, "Schnittstelle zur Maschine", |ui| {
         ui.add_enabled_ui(!app.busy(), |ui| {
             let mut changed = false;
             egui::Grid::new("connection").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
@@ -1362,14 +1286,9 @@ fn dialogs(app: &mut DeckelApp, ctx: &egui::Context) {
             }
             Dialog::ParamUnlock => param_unlock(app, ui),
             Dialog::ParamWrite { phrase, ack } => param_write(app, ui, phrase, ack),
-            Dialog::RealMode => real_mode(app, ui),
             Dialog::DeleteProfile => crate::ui_extra::delete_profile_dialog(app, ui),
             Dialog::MarkVerified => crate::ui_extra::mark_verified_dialog(app, ui),
-            Dialog::DeleteLibraryEntry => crate::ui_lib::delete_dialog(app, ui),
             Dialog::RunFinished { title, lines } => run_finished_dialog(app, ui, &title, &lines),
-            Dialog::RestoreBackup { path, created_at, version, files } => {
-                restore_dialog(app, ui, &path, &created_at, &version, files)
-            }
         }
     });
     if modal.should_close() {
@@ -1385,39 +1304,6 @@ fn run_finished_dialog(app: &mut DeckelApp, ui: &mut Ui, title: &str, lines: &[S
     let (cancel, confirm) = dialog_keys(ui, "SCHLIESSEN", "OK", true, None);
     if cancel || confirm {
         app.push(Action::CloseDialog);
-    }
-}
-
-fn restore_dialog(
-    app: &mut DeckelApp,
-    ui: &mut Ui,
-    path: &std::path::Path,
-    created_at: &str,
-    version: &str,
-    files: usize,
-) {
-    dialog_title(ui, "Datensicherung wiederherstellen");
-    ui.label(format!(
-        "Sicherung: {}\nErstellt: {}  (DeckelLink {})\nDateien: {}",
-        path.display(),
-        created_at.replace('T', " "),
-        if version.is_empty() { "?" } else { version },
-        files
-    ));
-    ui.add_space(6.0);
-    ui.label(
-        RichText::new(
-            "Die Dateien der Sicherung ersetzen die gleichnamigen Dateien im Datenordner (Programmverwaltung, \
-             Werkzeug-, Halter- und Schnittdatentabelle, Einstellungen, Profile …). Vorher wird der aktuelle Stand \
-             automatisch als ZIP im Ordner backups gesichert. Danach wird DeckelLink beendet.",
-        )
-        .color(DIM),
-    );
-    let (cancel, confirm) = dialog_keys(ui, "ABBRUCH", "WIEDERHERSTELLEN", !app.busy(), None);
-    if cancel {
-        app.push(Action::CloseDialog);
-    } else if confirm {
-        app.push(Action::Backup(crate::backup_app::BackupAction::ConfirmRestore(path.to_path_buf())));
     }
 }
 
@@ -1610,20 +1496,5 @@ fn param_write(app: &mut DeckelApp, ui: &mut Ui, mut phrase: String, mut ack: bo
     }
     if confirmed {
         app.push(Action::ParamConfirmWrite);
-    }
-}
-
-fn real_mode(app: &mut DeckelApp, ui: &mut Ui) {
-    dialog_title(ui, "Realbetrieb aktivieren");
-    mode_banner(ui, false, &crate::logic::real_port_label(&app.config));
-    ui.add_space(8.0);
-    ui.label("Im Realbetrieb gehen Übertragungen an die konfigurierte Schnittstelle der Maschine. Jede Übertragung muss weiterhin unmittelbar vorher bestätigt werden.");
-    ui.label(RichText::new(SCOPE_NOTICE).color(DIM));
-    let (cancelled, confirmed) = dialog_keys(ui, "ABBRUCH", "REALBETRIEB AKTIVIEREN", true, mode_fill(false));
-    if cancelled {
-        app.push(Action::CloseDialog);
-    }
-    if confirmed {
-        app.push(Action::ConfirmRealMode);
     }
 }

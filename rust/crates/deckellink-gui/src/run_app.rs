@@ -15,6 +15,11 @@ use deckellink_core::transfer::{SendResult, SendState};
 
 use crate::app::DeckelApp;
 
+/// Config key: show a message (and flash the taskbar) when a run ends.
+pub const NOTIFY_KEY: &str = "notify_run_end";
+/// Transfers shorter than this end without a message (drip feed always gets one).
+pub const NOTIFY_MIN_SEND_S: f64 = 60.0;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunFinish {
     pub actual_s: f64,
@@ -184,22 +189,23 @@ impl DeckelApp {
         }
     }
 
-    fn book_run_tool_times(&mut self, actual_s: f64) {
-        let Some(run) = self.run.as_ref() else { return };
-        let Some(playback) = self.sim.playback.as_ref().filter(|_| self.sim.follow_path.as_ref() == Some(&run.path))
-        else {
+    pub fn notify_run_end_enabled(&self) -> bool {
+        self.config.extra.get(NOTIFY_KEY).and_then(serde_json::Value::as_bool).unwrap_or(true)
+    }
+
+    pub(crate) fn set_notify_run_end(&mut self, enabled: bool) {
+        self.config.extra.insert(NOTIFY_KEY.into(), serde_json::Value::Bool(enabled));
+        self.save_config();
+    }
+
+    /// Message at the end of a run; the window also asks for attention (taskbar).
+    pub(crate) fn notify_run_end(&mut self, title: String, lines: Vec<String>) {
+        if !self.notify_run_end_enabled() {
             return;
-        };
-        let times = deckellink_core::toolusage::scale_times(
-            &deckellink_core::toolusage::tool_times(&playback.result),
-            actual_s,
-        );
-        let source = format!("Nachladebetrieb {}", run.program);
-        let now = self.run_clock.now();
-        match self.tool_usage.book(&times, &source, &now) {
-            Ok(()) if !times.is_empty() => self.log.info(format!("Standzeit gebucht: {} Werkzeug(e)", times.len())),
-            Ok(()) => {}
-            Err(err) => self.log.warn(format!("Standzeit nicht gespeichert: {err}")),
+        }
+        self.ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Critical));
+        if self.dialog.is_none() {
+            self.dialog = Some(crate::app::Dialog::RunFinished { title, lines });
         }
     }
 
@@ -236,16 +242,11 @@ impl DeckelApp {
                 self.log.warn(format!("Laufzeit nicht gespeichert: {err}"));
             }
         }
-        // tool life: real, complete drip feed runs book the measured time onto the tools,
-        // split by the simulated cutting time of each tool
-        if completed && started && !simulated && mode == RunMode::DripFeed {
-            self.book_run_tool_times(actual_s);
-        }
         let next_correction = self.runtime_history.correction(mode, simulated);
         if let Some(run) = self.run.as_mut() {
             run.finished = Some(RunFinish { actual_s, completed, predicted_s: predicted, next_correction });
         }
-        if mode == RunMode::DripFeed || actual_s >= crate::backup_app::NOTIFY_MIN_SEND_S {
+        if mode == RunMode::DripFeed || actual_s >= NOTIFY_MIN_SEND_S {
             let program = self.run.as_ref().map(|r| r.program.clone()).unwrap_or_default();
             let mut lines = vec![
                 format!("Programm: {program}"),
