@@ -40,6 +40,9 @@ impl TaskKind {
     }
 }
 
+/// One received and stored program.
+pub type ReceivedItem = (ReceiveResult, Option<ReceivedProgram>, Result<Option<StoredReceive>, String>);
+
 /// Final result of a task.
 #[derive(Debug)]
 pub enum Outcome {
@@ -48,6 +51,8 @@ pub enum Outcome {
         result: ReceiveResult,
         program: Option<ReceivedProgram>,
         stored: Result<Option<StoredReceive>, String>,
+        /// Programs received before `result` in the same session (DNC "!!").
+        earlier: Vec<ReceivedItem>,
     },
     ParamsRead {
         result: ReceiveResult,

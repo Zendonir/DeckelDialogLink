@@ -15,7 +15,9 @@ use crate::error::UserFacingError;
 use crate::model::Profile;
 use crate::nc::TransformResult;
 use crate::storage::sha256_hex;
-use crate::transfer::dnc::{decline, serve_input, serve_output, wait_request, DncEnd, DncInput, DncOutput, Request};
+use crate::transfer::dnc::{
+    decline, serve_input, serve_output, wait_request, DncEnd, DncInput, DncOutput, Request, NEXT_REQUEST_S,
+};
 use crate::transfer::lsv2::{ms, protocol_error, LinkError, Lsv2Link};
 use crate::transfer::{
     EndReason, Event, EventSink, ProgressTracker, ReceiveProgress, ReceiveResult, ReceiveState, SendResult, SendState,
@@ -177,14 +179,20 @@ fn run_send(
                 link.emit(Event::SendState(if drip_feed { SendState::DripFeeding } else { SendState::Sending }));
                 tracker.start(clock.monotonic());
                 link.emit(Event::Progress(tracker.snapshot(clock.monotonic())));
-                let mut log = |s: String| log_lines.push(s);
+                // steps reach the log live: flushed with every data block
+                let live = std::cell::RefCell::new(Vec::new());
+                let mut log = |s: String| live.borrow_mut().push(s);
                 let mut progress = |l: &mut Lsv2Link<'_>, _blocks: usize, bytes: usize| {
+                    let lines: Vec<String> = live.borrow_mut().drain(..).collect();
+                    for line in lines {
+                        note(l, line);
+                    }
                     let p = tracker.advance(bytes.saturating_sub(tracker.bytes_done), clock.monotonic());
                     l.emit(Event::Progress(p));
                 };
                 let result =
                     serve_input(link, text, &payload.data, max_text, wa_wait, block_s, &mut log, &mut progress);
-                for line in log_lines.drain(..) {
+                for line in live.take() {
                     note(link, line);
                 }
                 if result.is_ok() {
@@ -225,56 +233,111 @@ impl<'a> DncProgramReceiver<'a> {
     }
 
     /// Receive one program; never panics.
+    /// Receive one program; never panics.
     pub fn receive(&mut self) -> ReceiveResult {
-        let started_at = self.clock.now();
-        let t0 = self.clock.monotonic();
+        let mut results = self.receive_programs(false);
+        results.pop().unwrap_or_else(|| self.empty_result())
+    }
+
+    /// Receive every program the CNC outputs in one go ("!!": each program is an own job with
+    /// a complete protocol): after a complete program DeckelLink keeps the port open and waits
+    /// [`NEXT_REQUEST_S`] for the next `RDPP`. Cancelling after a program keeps what arrived.
+    /// Never empty.
+    pub fn receive_all(&mut self) -> Vec<ReceiveResult> {
+        let mut results = self.receive_programs(true);
+        if results.is_empty() {
+            results.push(self.empty_result());
+        }
+        results
+    }
+
+    /// Result "no data" (nothing requested by the CNC).
+    pub fn empty_result(&self) -> ReceiveResult {
+        let now = self.clock.now();
+        ReceiveResult {
+            state: ReceiveState::TimedOut,
+            raw: Vec::new(),
+            end_reason: EndReason::NoData,
+            started_at: now,
+            duration_s: 0.0,
+            profile_id: self.profile.id.clone(),
+            port: self.transport.name(),
+            simulated: self.transport.is_simulated(),
+            first_byte_at: None,
+            last_byte_at: None,
+            error: None,
+        }
+    }
+
+    fn receive_programs(&mut self, several: bool) -> Vec<ReceiveResult> {
         let profile = self.profile;
         let clock = self.clock;
-        let mut first_at = None;
+        let port = self.transport.name();
+        let simulated = self.transport.is_simulated();
+        let mut results: Vec<ReceiveResult> = Vec::new();
         let mut link =
             Lsv2Link::new(&mut *self.transport, &profile.protocol, clock, self.token.clone(), &mut *self.events);
-        let outcome = run_receive(&mut link, profile, clock, t0, &mut first_at);
-        let mut error: Option<UserFacingError> = None;
-        let (state, end_reason, raw) = match outcome {
-            Ok(None) => (ReceiveState::TimedOut, EndReason::NoData, Vec::new()),
-            Ok(Some(output)) => {
-                let result = match &output.end {
-                    DncEnd::Finished => (ReceiveState::Completed, EndReason::Eot, output.data.clone()),
-                    DncEnd::Aborted(text) | DncEnd::DeclinedInput(text) => {
-                        let mut e = UserFacingError::new(format!("Die CNC hat die Ausgabe beendet: {text}"));
-                        e.causes = vec!["Abbruch an der Steuerung (T BD) oder Fehler an der Steuerung.".into()];
-                        e.technical_details = text.clone();
-                        e.operation = "Auslesen (DNC)".into();
-                        error = Some(e);
-                        (ReceiveState::Failed, EndReason::Error, output.data.clone())
-                    }
-                };
-                self.output = Some(output);
-                result
+        loop {
+            let started_at = clock.now();
+            let t0 = clock.monotonic();
+            let mut first_at = None;
+            let first = results.is_empty();
+            let wait = if first { optional_ms(profile.receive.first_byte_timeout_ms) } else { Some(NEXT_REQUEST_S) };
+            let outcome = run_receive(&mut link, profile, clock, t0, &mut first_at, wait, first);
+            let mut error: Option<UserFacingError> = None;
+            let mut more = false;
+            let (state, end_reason, raw) = match outcome {
+                Ok(None) if !first => break,
+                Err(LinkError::Cancelled) if !first => break,
+                Ok(None) => (ReceiveState::TimedOut, EndReason::NoData, Vec::new()),
+                Ok(Some(output)) => {
+                    let result = match &output.end {
+                        DncEnd::Finished => {
+                            more = several;
+                            (ReceiveState::Completed, EndReason::Eot, output.data.clone())
+                        }
+                        DncEnd::Aborted(text) | DncEnd::DeclinedInput(text) => {
+                            let mut e = UserFacingError::new(format!("Die CNC hat die Ausgabe beendet: {text}"));
+                            e.causes = vec!["Abbruch an der Steuerung (T BD) oder Fehler an der Steuerung.".into()];
+                            e.technical_details = text.clone();
+                            e.operation = "Auslesen (DNC)".into();
+                            error = Some(e);
+                            (ReceiveState::Failed, EndReason::Error, output.data.clone())
+                        }
+                    };
+                    self.output = Some(output);
+                    result
+                }
+                Err(LinkError::Cancelled) => (ReceiveState::Cancelled, EndReason::Cancelled, Vec::new()),
+                Err(LinkError::Failed(err)) => {
+                    error = Some(describe(&err, "Auslesen (DNC)", &profile.id));
+                    (ReceiveState::Failed, EndReason::Error, Vec::new())
+                }
+            };
+            let last_at = (!raw.is_empty()).then(|| clock.now());
+            results.push(ReceiveResult {
+                state,
+                raw,
+                end_reason,
+                started_at,
+                duration_s: clock.monotonic() - t0,
+                profile_id: profile.id.clone(),
+                port: port.clone(),
+                simulated,
+                first_byte_at: first_at,
+                last_byte_at: last_at,
+                error,
+            });
+            if !more {
+                break;
             }
-            Err(LinkError::Cancelled) => (ReceiveState::Cancelled, EndReason::Cancelled, Vec::new()),
-            Err(LinkError::Failed(err)) => {
-                error = Some(describe(&err, "Auslesen (DNC)", &profile.id));
-                (ReceiveState::Failed, EndReason::Error, Vec::new())
-            }
-        };
+            note(&mut link, format!("Programm {} empfangen – warte 30 s auf ein weiteres (!!)", results.len()));
+        }
+        let state = results.last().map_or(ReceiveState::TimedOut, |r| r.state);
         link.emit(Event::ReceiveState(state));
         drop(link);
         self.transport.close();
-        let last_at = (!raw.is_empty()).then(|| self.clock.now());
-        ReceiveResult {
-            state,
-            raw,
-            end_reason,
-            started_at,
-            duration_s: self.clock.monotonic() - t0,
-            profile_id: profile.id.clone(),
-            port: self.transport.name(),
-            simulated: self.transport.is_simulated(),
-            first_byte_at: first_at,
-            last_byte_at: last_at,
-            error,
-        }
+        results
     }
 }
 
@@ -284,17 +347,22 @@ fn run_receive(
     clock: &dyn Clock,
     t0: f64,
     first_at: &mut Option<chrono::DateTime<chrono::FixedOffset>>,
+    wait: Option<f64>,
+    first: bool,
 ) -> Result<Option<DncOutput>, LinkError> {
     let block_s = block_time(profile);
-    link.emit(Event::ReceiveState(ReceiveState::OpeningPort));
+    if first {
+        link.emit(Event::ReceiveState(ReceiveState::OpeningPort));
+    }
     if !link.transport().is_open() {
         link.transport().open()?;
     }
-    let status = link.transport().modem_status();
-    link.emit(Event::Modem(status));
+    if first {
+        let status = link.transport().modem_status();
+        link.emit(Event::Modem(status));
+        note(link, "bereit – an der CNC Auslesen (DNC lokal, Gerät 6) starten".into());
+    }
     link.emit(Event::ReceiveState(ReceiveState::Listening));
-    note(link, "bereit – an der CNC Auslesen (DNC lokal, Gerät 6) starten".into());
-    let wait = optional_ms(profile.receive.first_byte_timeout_ms);
     let mut log_lines: Vec<String> = Vec::new();
     loop {
         let request = {
@@ -316,8 +384,13 @@ fn run_receive(
             Request::Output(text) => {
                 *first_at = Some(clock.now());
                 link.emit(Event::ReceiveState(ReceiveState::Receiving));
-                let mut log = |s: String| log_lines.push(s);
+                let live = std::cell::RefCell::new(Vec::new());
+                let mut log = |s: String| live.borrow_mut().push(s);
                 let mut progress = |l: &mut Lsv2Link<'_>, _blocks: usize, bytes: usize| {
+                    let lines: Vec<String> = live.borrow_mut().drain(..).collect();
+                    for line in lines {
+                        note(l, line);
+                    }
                     let elapsed = clock.monotonic() - t0;
                     l.emit(Event::ReceiveProgress(ReceiveProgress {
                         state: ReceiveState::Receiving,
@@ -327,7 +400,7 @@ fn run_receive(
                     }));
                 };
                 let result = serve_output(link, text, None, block_s, &mut log, &mut progress);
-                for line in log_lines.drain(..) {
+                for line in live.take() {
                     note(link, line);
                 }
                 link.emit(Event::ReceiveState(ReceiveState::Finalizing));
@@ -378,6 +451,21 @@ mod tests {
         assert_eq!(result.state, ReceiveState::Completed, "{:?}", result.error);
         assert_eq!(result.raw, b"%10\r\nN10 G0\r\n");
         assert!(events.iter().any(|e| matches!(e, Event::Note(n) if n.contains("PTPP"))));
+    }
+
+    #[test]
+    fn receiver_takes_several_programs_on_one_port() {
+        let clock = FakeClock::default();
+        let p = profile();
+        let mut cnc = DncCnc::new(&p.protocol, Arc::new(clock.clone()), b"RDPP  %TT", &[b"%TT\r\n?\r\n0819\r\n"]);
+        cnc.then(b"RDPP  %10", &[b"%10\r\nN10 G0\r\n"]);
+        let mut events: Vec<Event> = Vec::new();
+        let token = CancelToken::new();
+        let results = DncProgramReceiver::new(&mut cnc, &p, &clock, &token, &mut events).receive_all();
+        assert_eq!(results.len(), 2);
+        assert!(results.iter().all(|r| r.state == ReceiveState::Completed));
+        assert_eq!(results[1].raw, b"%10\r\nN10 G0\r\n");
+        assert_eq!(cnc.from_pc.iter().filter(|m| m.starts_with("PTPP")).count(), 2);
     }
 
     #[test]

@@ -761,21 +761,29 @@ impl DeckelApp {
         self.receive_started_at = Some(std::time::Instant::now());
         self.spawn(TaskKind::Receive, move |token, sink| {
             let clock = SystemClock::default();
-            let result = if uses_dnc(&profile, transport.as_ref()) {
-                DncProgramReceiver::new(transport.as_mut(), &profile, &clock, token, sink).receive()
+            let results = if uses_dnc(&profile, transport.as_ref()) {
+                // "!!": every program is an own DNC job; keep the port open for the next one
+                DncProgramReceiver::new(transport.as_mut(), &profile, &clock, token, sink).receive_all()
             } else if profile.protocol.is_lsv2() {
-                Lsv2ProgramReceiver::new(transport.as_mut(), &profile, &clock, token, sink).receive()
+                vec![Lsv2ProgramReceiver::new(transport.as_mut(), &profile, &clock, token, sink).receive()]
             } else {
-                ProgramReceiver::new(transport.as_mut(), &profile, &clock, token, sink).receive()
+                vec![ProgramReceiver::new(transport.as_mut(), &profile, &clock, token, sink).receive()]
             };
-            let (program, stored) = if result.raw.is_empty() {
-                (None, Ok(None))
-            } else {
-                let program = process_received(&result, &profile);
-                let stored = archive.store(&result, &program, &profile).map_err(|e| e.to_string());
-                (Some(program), stored)
+            let store = |result: ReceiveResult| -> crate::worker::ReceivedItem {
+                if result.raw.is_empty() {
+                    (result, None, Ok(None))
+                } else {
+                    let program = process_received(&result, &profile);
+                    let stored = archive.store(&result, &program, &profile).map_err(|e| e.to_string());
+                    (result, Some(program), stored)
+                }
             };
-            Outcome::Received { result, program, stored }
+            // stored in the order of arrival; every receiver returns at least one result
+            let mut earlier: Vec<crate::worker::ReceivedItem> = results.into_iter().map(store).collect();
+            match earlier.pop() {
+                Some((result, program, stored)) => Outcome::Received { result, program, stored, earlier },
+                None => Outcome::Captured(Err(UserFacingError::new("Kein Empfangsergebnis (interner Fehler)."))),
+            }
         });
     }
 
@@ -876,7 +884,12 @@ impl DeckelApp {
     fn finish(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Sent(result) => self.send_finished(result),
-            Outcome::Received { result, program, stored } => self.receive_finished(&result, program, stored),
+            Outcome::Received { result, program, stored, earlier } => {
+                for (result, program, stored) in earlier {
+                    self.receive_finished(&result, program, stored, false);
+                }
+                self.receive_finished(&result, program, stored, true);
+            }
             Outcome::ParamsRead { result, program, stored } => self.parameter_read_finished(&result, program, stored),
             Outcome::ParamsWritten(result) => self.parameter_write_finished(result),
             Outcome::Loopback(result) => self.loopback_finished(result),
@@ -918,6 +931,7 @@ impl DeckelApp {
         result: &ReceiveResult,
         program: Option<ReceivedProgram>,
         stored: Result<Option<StoredReceive>, String>,
+        last: bool,
     ) {
         self.receive_state = result.state;
         self.receive_error = result.error.clone();
@@ -970,7 +984,11 @@ impl DeckelApp {
         self.receive_summary = Some(summary);
         self.refresh_archive();
         // DNC: wait for the next transmission of the CNC; port errors and Cancel end it
-        if self.dnc_active {
+        if self.dnc_active && !last {
+            if received {
+                self.dnc_count += 1;
+            }
+        } else if self.dnc_active {
             if received {
                 self.dnc_count += 1;
             }

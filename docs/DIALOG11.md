@@ -139,3 +139,5 @@ Das Format von Programmnummern/-namen im Datenstrom ist nicht verifiziert. Empfa
 ## Noch zu verifizieren
 
 Siehe die vollständige Liste in [VERIFICATION_CHECKLIST.md](VERIFICATION_CHECKLIST.md).
+
+**Beobachtet 03.12.2026 mit 0.10.0-alpha.7 (Gerät 6, DNC lokal):** Auslesen `%10` vollständig: Anforderung `RDPP  %10`, Antwort `M RT  ` (mit zwei Leerzeichen), Datenblöcke `R PP` mit 80/39/62/1 Zeichen, Ende `T FD`. Die Daten enthalten den Dateitext unverändert, einschließlich des abschließenden EOT-Zeichens (0x04). Werkzeugtabelle: `RDPP  %TT`. Maschinenparameter: `RDPP  %MPG?`, Blöcke zu 120 Zeichen. Die Steuerung kann mehrere Telegramme in einer LSV2-Verbindung senden (letzter Datenblock und `T FD` zusammen); die Quittungen wechseln dann zwischen `DLE 1` und `DLE 0`. Bei „!!“ beginnt nach `T FD` sofort die nächste Anforderung; ist die Schnittstelle dann geschlossen, meldet die Steuerung einen LSV2-Fehler.

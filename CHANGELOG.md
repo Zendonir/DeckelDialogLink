@@ -2,6 +2,17 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.10.0-alpha.8] – 2026-12-03
+
+### Korrigiert (Rust): Erkenntnisse aus den Tests an der FP2A vom 03.12.2026
+- **Letzter Block fehlte:** Die Steuerung schickt den letzten Datenblock und `T FD` manchmal in **einer** LSV2-Verbindung. DeckelLink hat davon nur `T FD` behalten; bei den Maschinenparametern fehlten deshalb die letzten 26 Bytes (`M45119 0`, `?`, Prüfsumme `B8B4`). Jetzt werden alle Telegramme einer Verbindung verarbeitet, und die Quittungen wechseln wie bei LSV2 vorgesehen zwischen `DLE 1` und `DLE 0`.
+- **„!!“ (alle Programme):** Nach jedem Programm bleibt die Schnittstelle offen, und DeckelLink wartet 30 s auf die nächste Anforderung der Steuerung. Bisher wurde die Schnittstelle nach dem ersten Programm geschlossen, und die Steuerung meldete einen LSV2-Fehler. Jedes Programm wird als eigene Datei gespeichert.
+- Die DNC-Schritte erscheinen live im Protokoll (bisher erst am Ende).
+
+### Bestätigt an der FP2A (0.10.0-alpha.7, Gerät 6)
+- Auslesen `%10` vollständig (182 Bytes, mit `%10*T`, `%10*P`, `%10*%` und Prüfsummen), Werkzeugtabelle `%TT` vollständig.
+- Maschinenparameter: Anforderung `RDPP  %MPG?`, Blöcke zu 120 Zeichen, Inhalt bis auf den fehlenden letzten Block identisch mit der Ausgabe über Gerät 5.
+
 ## [Rust 0.10.0-alpha.7] – 2026-12-03
 
 ### Neu (Rust): DNC lokal im normalen Betrieb (Steuerungshandbuch 3)

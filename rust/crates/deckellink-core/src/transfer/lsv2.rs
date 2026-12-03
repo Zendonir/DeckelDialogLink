@@ -273,6 +273,8 @@ pub struct Lsv2Link<'a> {
     pub established: bool,
     pub telegrams_sent: usize,
     pub repetitions: usize,
+    /// Telegram texts received in one exchange and not yet processed (DNC layer).
+    pub inbox: VecDeque<Vec<u8>>,
 }
 
 impl std::fmt::Debug for Lsv2Link<'_> {
@@ -307,6 +309,7 @@ impl<'a> Lsv2Link<'a> {
             established: false,
             telegrams_sent: 0,
             repetitions: 0,
+            inbox: VecDeque::new(),
         }
     }
 

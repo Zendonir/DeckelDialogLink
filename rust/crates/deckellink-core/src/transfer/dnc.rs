@@ -73,22 +73,35 @@ pub fn split_code(telegram: &[u8]) -> (&[u8], &[u8]) {
     (telegram.get(..at).unwrap_or_default(), telegram.get(at..).unwrap_or_default())
 }
 
-/// Wait for one DNC telegram from the CNC: answer `ENQ` with `DLE 0`, a correct block with
-/// `DLE 1` (otherwise `NAK`), repeat the last answer on a status query (`ENQ`) and return
-/// the text when the CNC ends the exchange with `EOT`.
+/// Next DNC telegram from the CNC. Telegrams the CNC sent together in one exchange (observed
+/// 2026-12-03: the last `R PP` and `T FD` in one connection) are queued in `link.inbox` and
+/// returned one after the other.
 pub fn receive_message(
     link: &mut Lsv2Link<'_>,
     timeout_s: Option<f64>,
     block_s: f64,
 ) -> Result<Option<Vec<u8>>, LinkError> {
+    if let Some(text) = link.inbox.pop_front() {
+        return Ok(Some(text));
+    }
+    let texts = receive_exchange(link, timeout_s, block_s)?;
+    link.inbox.extend(texts);
+    Ok(link.inbox.pop_front())
+}
+
+/// Receive one LSV2 exchange of the CNC: answer `ENQ` with `DLE 0`, correct blocks
+/// alternately with `DLE 1` / `DLE 0` (otherwise `NAK`), repeat the last answer on a status
+/// query (`ENQ`) and return all texts when the CNC ends the exchange with `EOT`.
+fn receive_exchange(link: &mut Lsv2Link<'_>, timeout_s: Option<f64>, block_s: f64) -> Result<Vec<Vec<u8>>, LinkError> {
     let mut last: Option<[u8; 2]> = None;
+    let mut next = ACK1;
     let mut nak_last = false;
-    let mut text: Option<Vec<u8>> = None;
+    let mut texts: Vec<Vec<u8>> = Vec::new();
     let mut timeout = timeout_s;
     loop {
         let Some(event) = link.wait_event(timeout)? else {
             if last.is_none() {
-                return Ok(None);
+                return Ok(texts);
             }
             return Err(protocol_error(
                 ErrorKind::Timeout,
@@ -110,18 +123,19 @@ pub fn receive_message(
             }
             EventKind::Telegram => {
                 if event.bcc_ok {
-                    link.write(&ACK1)?;
-                    last = Some(ACK1);
+                    link.write(&next)?;
+                    last = Some(next);
+                    next = if next == ACK1 { ACK0 } else { ACK1 };
                     nak_last = false;
-                    text = Some(event.text);
+                    texts.push(event.text);
                 } else {
                     link.write(&[NAK])?;
                     nak_last = true;
                 }
             }
             EventKind::Eot => {
-                if let Some(text) = text.take() {
-                    return Ok(Some(text));
+                if !texts.is_empty() {
+                    return Ok(texts);
                 }
                 if last.is_some() {
                     return Err(protocol_error(
@@ -287,6 +301,10 @@ pub fn serve_output(
                 output.end = DncEnd::Aborted(format!("Unerwartet: {}", text_of(&message)));
                 return Ok(output);
             }
+        }
+        if !link.inbox.is_empty() {
+            // the CNC already sent the next telegram in the same exchange
+            continue;
         }
         log("PC → CNC: T NB".into());
         send_message(link, b"T NB", block_s)?;
@@ -518,6 +536,10 @@ pub(crate) mod tests {
         pub(crate) interrupt: bool,
         /// Telegram sent after the PC answered an unknown function with `F`.
         pub(crate) after_f: Option<Vec<u8>>,
+        /// Send the last data block and `T FD` in one exchange (observed at the FP2A).
+        pub(crate) combine_last: bool,
+        second: Option<Vec<u8>>,
+        waiting_ack0: bool,
         pub(crate) from_pc: Vec<String>,
         open: bool,
     }
@@ -542,6 +564,9 @@ pub(crate) mod tests {
                 next: VecDeque::new(),
                 interrupt: false,
                 after_f: None,
+                combine_last: false,
+                second: None,
+                waiting_ack0: false,
                 from_pc: Vec::new(),
                 open: false,
             }
@@ -580,6 +605,9 @@ pub(crate) mod tests {
                         let mut t = b"R PP".to_vec();
                         t.extend_from_slice(&block);
                         self.pending.push_back(t);
+                        if self.combine_last && self.blocks.is_empty() {
+                            self.second = Some(b"T FD".to_vec());
+                        }
                     }
                     None => {
                         self.pending.push_back(b"T FD".to_vec());
@@ -618,6 +646,18 @@ pub(crate) mod tests {
         fn write(&mut self, data: &[u8], _cancel: &CancelToken) -> Result<usize, TransportError> {
             for event in self.decoder.feed(data) {
                 match event.kind {
+                    EventKind::Ack0 if self.waiting_ack0 => {
+                        self.out.push_back(EOT);
+                        self.waiting_ack0 = false;
+                        self.sending = None;
+                    }
+                    EventKind::Ack1 if self.waiting_ack1 && self.second.is_some() => {
+                        if let Some(text) = self.second.take() {
+                            self.out.extend(encode_telegram(&text, &self.protocol).unwrap_or_default());
+                        }
+                        self.waiting_ack1 = false;
+                        self.waiting_ack0 = true;
+                    }
                     EventKind::Ack0 if !self.waiting_ack1 => {
                         if let Some(text) = &self.sending {
                             let frame = encode_telegram(text, &self.protocol).unwrap_or_default();
@@ -725,6 +765,22 @@ pub(crate) mod tests {
         assert!(results.iter().all(|r| r.end == DncEnd::Finished && r.blocks == 1));
         assert_eq!(cnc.from_pc, vec!["XYZWF", "PTPP  %1", "T NB", "T NB", "PTPP  %2", "T NB", "T NB"]);
         assert!(steps.iter().any(|s| s.contains("T WA")), "{steps:?}");
+    }
+
+    #[test]
+    fn last_block_and_end_in_one_exchange_are_both_used() {
+        let clock = FakeClock::default();
+        let p = protocol();
+        let mut cnc =
+            DncCnc::new(&p, Arc::new(clock.clone()), b"RDPP  %MPG?", &[b"%MPG00\r\n", b"M45119 0\r\n?\r\nB8B4\r\n"]);
+        cnc.combine_last = true;
+        cnc.open().unwrap();
+        let results =
+            dnc_output(&mut cnc, &p, Some(10.0), &clock, &CancelToken::new(), &mut NoEvents, &mut |_| {}).unwrap();
+        assert_eq!(results[0].end, DncEnd::Finished);
+        assert_eq!(results[0].data, b"%MPG00\r\nM45119 0\r\n?\r\nB8B4\r\n");
+        // no T NB after the combined exchange
+        assert_eq!(cnc.from_pc, vec!["PTPP  %MPG?", "T NB", "T NB"]);
     }
 
     #[test]
