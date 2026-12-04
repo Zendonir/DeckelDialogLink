@@ -485,7 +485,7 @@ impl DeckelApp {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn handle(&mut self, action: Action) {
+    pub(crate) fn handle(&mut self, action: Action) {
         match action {
             Action::Navigate(page) => {
                 if page == Page::Diagnostics && self.ports.is_empty() {
@@ -534,7 +534,8 @@ impl DeckelApp {
                     self.save_config();
                     self.log.info("Sicherheitshinweis vom Benutzer abgeschaltet");
                 }
-                self.start_send(drip_feed);
+                let answering = self.standby.held.take().map(|held| held.request);
+                self.start_send(drip_feed, answering);
                 if self.busy() {
                     self.start_run_tracking(drip_feed);
                 }
@@ -543,6 +544,7 @@ impl DeckelApp {
                 if matches!(self.dialog, Some(Dialog::ConfirmSend { .. })) {
                     self.log.info("Übertragung nicht bestätigt");
                     self.message = Some("Übertragung nicht gestartet".into());
+                    self.drop_held("nicht bestätigt");
                 }
                 self.dialog = None;
             }
@@ -738,12 +740,19 @@ impl DeckelApp {
         self.dialog = Some(Dialog::ConfirmSend { drip_feed, drip_ack: false, suppress: false });
     }
 
-    fn start_send(&mut self, drip_feed: bool) {
+    /// Start the confirmed transfer; `answering` = request of the CNC already waiting (held by
+    /// the readiness), answered at once instead of waiting for a new one.
+    fn start_send(&mut self, drip_feed: bool, answering: Option<Vec<u8>>) {
         let gate = self.send_gate();
         let Some(program) = self.program.as_ref() else { return };
         let Some(payload) = program.payload.clone() else { return };
         if !gate.allowed {
             self.message = Some(format!("Senden nicht möglich: {}", gate.reason_text()));
+            if let Some(request) = answering {
+                let name =
+                    crate::standby_app::requested_name(&String::from_utf8_lossy(request.get(4..).unwrap_or_default()));
+                self.decline_held(request, &name, "Senden nicht möglich");
+            }
             return;
         }
         let profile = self.profile.clone();
@@ -768,7 +777,11 @@ impl DeckelApp {
         self.spawn(kind, move |token, sink| {
             let clock = SystemClock::default();
             let result = if uses_dnc(&profile, transport.as_ref()) {
-                DncProgramSender::new(transport.as_mut(), &profile, &clock, token, sink, drip_feed).send(&payload)
+                let mut sender = DncProgramSender::new(transport.as_mut(), &profile, &clock, token, sink, drip_feed);
+                if let Some(request) = answering {
+                    sender = sender.answering(request);
+                }
+                sender.send(&payload)
             } else if profile.protocol.is_lsv2() {
                 let mut sender = Lsv2ProgramSender::new(transport.as_mut(), &profile, &clock, token, sink, drip_feed);
                 sender.program_name = name;

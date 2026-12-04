@@ -157,6 +157,28 @@ pub fn send_message(link: &mut Lsv2Link<'_>, text: &[u8], ack_s: f64) -> Result<
     link.finish()
 }
 
+/// Longest time to get the PC's own `T BD` to the CNC after a cancel or an error. The
+/// regular `link_timeout_ms` (120 s) kept the program from reacting for two minutes on
+/// 2026-12-04 while the CNC did not take the line; this limit is a DeckelLink choice.
+pub const ABORT_NOTICE_S: f64 = 10.0;
+
+/// Send `T BD` (abort by the computer) best effort within [`ABORT_NOTICE_S`].
+fn send_abort(link: &mut Lsv2Link<'_>, block_s: f64, log: &mut dyn FnMut(String)) {
+    let sent = link
+        .establish_within(ABORT_NOTICE_S)
+        .and_then(|()| link.send_telegram(b"T BD", Some(block_s)))
+        .and_then(|()| link.finish());
+    if let Err(err) = sent {
+        let reason = match err {
+            LinkError::Cancelled => "abgebrochen".to_string(),
+            LinkError::Failed(e) => e.message,
+        };
+        log(format!(
+            "T BD hat die CNC nicht erreicht ({reason}) – Übertragung bitte an der Steuerung beenden (Stopp/RESET)."
+        ));
+    }
+}
+
 /// Reaction time T_R of HB3: longest wait for the next telegram inside a transfer.
 pub const RESPONSE_S: f64 = 24.0;
 /// After a complete program, wait this long for a further `RDPP` (HB3: "!!" outputs every
@@ -212,6 +234,12 @@ pub fn wait_request(
         match code {
             b"RDPP" => return Ok(Some(Request::Output(request))),
             b"TDPP" => return Ok(Some(Request::Input(request))),
+            // A late transfer end or flow message (e.g. the CNC's `T BD000` after an abort)
+            // belongs to a finished transfer: it is no function, so no `F` answer (observed
+            // 2026-12-04 after an abort; HB3 lists no `F` answer for `T` messages).
+            [b'T', b' ', ..] => {
+                log("Meldung gehört zu keiner laufenden Übertragung – keine Antwort".into());
+            }
             _ => {
                 let answer = unknown_function(&request);
                 log(format!("PC → CNC: {} (unbekannte Funktion, laut HB3 mit F zurück)", text_of(&answer)));
@@ -402,14 +430,14 @@ pub fn serve_input(
             // the CNC must not wait for data that never comes: abort by the computer
             link.set_token(CancelToken::new());
             log("PC → CNC: T BD (Abbruch durch den Benutzer)".into());
-            let _ = send_message(link, b"T BD", block_s);
+            send_abort(link, block_s, log);
             Err(LinkError::Cancelled)
         }
         Err(LinkError::Failed(err)) => {
             // likewise after a timeout or protocol error: end the transfer at the CNC (best
             // effort, the line may be gone) instead of leaving it waiting for data
             log(format!("PC → CNC: T BD (Übertragung beendet: {})", err.message));
-            let _ = send_message(link, b"T BD", block_s);
+            send_abort(link, block_s, log);
             Err(LinkError::Failed(err))
         }
         Ok(()) => Ok(input),
@@ -596,6 +624,10 @@ pub(crate) mod tests {
         pub(crate) ignore_abort: bool,
         /// Nachladen with a memory that stays full: every `R PP` is answered with `T WA` only.
         pub(crate) memory_full: bool,
+        /// Like the FP2A on 2026-12-04: after the first data block the CNC goes silent and
+        /// does not answer the PC's `ENQ` any more.
+        pub(crate) silent_after_data: bool,
+        silent: bool,
         /// Program being read in (`PRPP` … `T FD`).
         receiving: Option<(String, Vec<u8>)>,
         pub(crate) from_pc: Vec<String>,
@@ -634,6 +666,8 @@ pub(crate) mod tests {
                 last_seen: 0.0,
                 ignore_abort: false,
                 memory_full: false,
+                silent_after_data: false,
+                silent: false,
                 receiving: None,
                 from_pc: Vec::new(),
                 open: false,
@@ -650,6 +684,11 @@ pub(crate) mod tests {
         /// Bytes that are no LSV2 (e.g. a parameter output with other port settings).
         pub(crate) fn noise(&mut self, bytes: &[u8]) {
             self.out.extend(bytes.iter().copied());
+        }
+
+        /// A further telegram the CNC sends by itself after the queued ones.
+        pub(crate) fn also_send(&mut self, message: &[u8]) {
+            self.pending.push_back(message.to_vec());
         }
 
         pub(crate) fn then(&mut self, request: &[u8], blocks: &[&[u8]]) {
@@ -847,14 +886,20 @@ pub(crate) mod tests {
                         self.waiting_ack1 = false;
                         self.sending = None;
                     }
+                    EventKind::Enq if self.silent => {}
                     EventKind::Enq => self.out.extend(ACK0),
                     EventKind::Telegram => {
                         self.out.extend(ACK1);
+                        if self.silent_after_data && event.text.starts_with(b"R PP") {
+                            self.silent = true;
+                        }
                         self.received = Some(event.text);
                     }
                     EventKind::Eot => {
                         if let Some(message) = self.received.take() {
-                            self.process(&message);
+                            if !self.silent {
+                                self.process(&message);
+                            }
                         }
                     }
                     _ => {}
@@ -954,6 +999,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn late_abort_of_the_cnc_is_not_answered() {
+        let clock = FakeClock::default();
+        let p = protocol();
+        let mut cnc = DncCnc::new(&p, Arc::new(clock.clone()), b"T BD000", &[b"%1\r\n?\r\n0000\r\n"]);
+        cnc.also_send(b"RDPP  %1");
+        cnc.open().unwrap();
+        let mut steps = Vec::new();
+        let results =
+            dnc_output(&mut cnc, &p, Some(60.0), &clock, &CancelToken::new(), &mut NoEvents, &mut |s| steps.push(s))
+                .unwrap();
+        assert_eq!(results.len(), 1, "{steps:?}");
+        assert_eq!(results[0].end, DncEnd::Finished);
+        assert!(!cnc.from_pc.iter().any(|t| t.starts_with("T BDF")), "{:?}", cnc.from_pc);
+        assert!(steps.iter().any(|s| s.contains("keine Antwort")), "{steps:?}");
+    }
+
+    #[test]
     fn last_block_and_end_in_one_exchange_are_both_used() {
         let clock = FakeClock::default();
         let p = protocol();
@@ -1005,6 +1067,35 @@ pub(crate) mod tests {
         // the CNC is not left waiting for data
         assert_eq!(cnc.from_pc.last().map(String::as_str), Some("T BD"), "{:?}", cnc.from_pc);
         assert!(steps.iter().any(|s| s.contains("T BD (Übertragung beendet")), "{steps:?}");
+    }
+
+    #[test]
+    fn abort_notice_gives_up_quickly_when_the_cnc_does_not_take_the_line() {
+        let clock = FakeClock::default();
+        let p = protocol();
+        let mut cnc = DncCnc::idle(&p, Arc::new(clock.clone()), &[]);
+        cnc.silent_after_data = true;
+        cnc.open().unwrap();
+        let mut events = NoEvents;
+        let mut steps = Vec::new();
+        let result = {
+            let mut link = Lsv2Link::new(&mut cnc, &p, &clock, CancelToken::new(), &mut events);
+            let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
+            serve_input(
+                &mut link,
+                b"TDPP  %7998",
+                b"%7998\r\nN1 G0\r\n",
+                120,
+                Some(600.0),
+                3.0,
+                &mut |s| steps.push(s),
+                &mut none,
+            )
+        };
+        assert!(matches!(result, Err(LinkError::Failed(_))), "{result:?}");
+        // 24 s reaction time plus at most the abort notice, not the 120 s link timeout
+        assert!(clock.monotonic() < RESPONSE_S + ABORT_NOTICE_S + 5.0, "{}", clock.monotonic());
+        assert!(steps.iter().any(|s| s.contains("T BD hat die CNC nicht erreicht")), "{steps:?}");
     }
 
     #[test]

@@ -53,6 +53,9 @@ pub struct DncProgramSender<'a> {
     pub drip_feed: bool,
     /// Details of the exchange (set after `send`).
     pub input: Option<DncInput>,
+    /// Request the CNC already sent (`TDPP  %10`, held by the readiness until the operator
+    /// confirmed): answered directly instead of waiting for a new one.
+    pending: Option<Vec<u8>>,
 }
 
 impl std::fmt::Debug for DncProgramSender<'_> {
@@ -70,7 +73,14 @@ impl<'a> DncProgramSender<'a> {
         events: &'a mut dyn EventSink,
         drip_feed: bool,
     ) -> Self {
-        Self { transport, profile, clock, token, events, drip_feed, input: None }
+        Self { transport, profile, clock, token, events, drip_feed, input: None, pending: None }
+    }
+
+    /// Answer the input request `request` (`TDPP  %10`) the CNC already sent and that waits
+    /// for the answer of the PC (held by [`DncProgramReceiver::hold_inputs`]).
+    pub fn answering(mut self, request: Vec<u8>) -> Self {
+        self.pending = Some(request);
+        self
     }
 
     /// Wait for the request of the CNC and deliver `payload`; never panics.
@@ -84,7 +94,7 @@ impl<'a> DncProgramSender<'a> {
         let mut tracker = ProgressTracker::new(payload);
         let mut link =
             Lsv2Link::new(&mut *self.transport, &profile.protocol, clock, self.token.clone(), &mut *self.events);
-        let outcome = run_send(&mut link, profile, clock, payload, &mut tracker, drip);
+        let outcome = run_send(&mut link, profile, clock, payload, &mut tracker, drip, self.pending.take());
         let mut error: Option<UserFacingError> = None;
         let state = match outcome {
             Ok(input) => {
@@ -158,6 +168,7 @@ fn run_send(
     payload: &TransformResult,
     tracker: &mut ProgressTracker<'_>,
     drip_feed: bool,
+    mut pending: Option<Vec<u8>>,
 ) -> Result<DncInput, LinkError> {
     let block_s = block_time(profile);
     let max_text = usize::try_from(profile.protocol.max_telegram_length).unwrap_or(usize::MAX);
@@ -170,23 +181,34 @@ fn run_send(
     let status = link.transport().modem_status();
     link.emit(Event::Modem(status));
     link.emit(Event::SendState(SendState::WaitingForHandshake));
-    note(link, "bereit – an der CNC Einlesen (DNC lokal, Gerät 6) bzw. das Programm starten".into());
+    if pending.is_none() {
+        note(link, "bereit – an der CNC Einlesen (DNC lokal, Gerät 6) bzw. das Programm starten".into());
+    }
     let wait = optional_ms(profile.protocol.link_timeout_ms);
     let mut log_lines: Vec<String> = Vec::new();
     loop {
-        let request = {
-            let mut log = |s: String| log_lines.push(s);
-            wait_request(link, wait, block_s, &mut log)
-        };
-        for line in log_lines.drain(..) {
-            note(link, line);
-        }
-        let Some(request) = request? else {
-            return Err(protocol_error(
-                ErrorKind::Timeout,
-                "Die CNC hat keine Übertragung angefordert (kein TDPP).",
-                link.transport_name(),
-            ));
+        let request = match pending.take() {
+            Some(text) => {
+                note(link, format!("Anforderung der CNC wird beantwortet: {}", String::from_utf8_lossy(&text)));
+                Request::Input(text)
+            }
+            None => {
+                let request = {
+                    let mut log = |s: String| log_lines.push(s);
+                    wait_request(link, wait, block_s, &mut log)
+                };
+                for line in log_lines.drain(..) {
+                    note(link, line);
+                }
+                let Some(request) = request? else {
+                    return Err(protocol_error(
+                        ErrorKind::Timeout,
+                        "Die CNC hat keine Übertragung angefordert (kein TDPP).",
+                        link.transport_name(),
+                    ));
+                };
+                request
+            }
         };
         match &request {
             Request::Output(_) => {
@@ -257,6 +279,12 @@ pub struct DncProgramReceiver<'a> {
     pub foreign_bytes: usize,
     /// Standby only: identification of an input request (`TDPP`) of the CNC, declined.
     pub declined_input: Option<String>,
+    /// Standby: keep an input request unanswered (see [`Self::hold_inputs`]).
+    hold: bool,
+    /// Standby with [`Self::hold_inputs`]: the request (`TDPP  %10`), not answered yet.
+    pub held_input: Option<Vec<u8>>,
+    /// Request to decline before waiting (see [`Self::decline_first`]).
+    decline_first: Option<Vec<u8>>,
 }
 
 impl std::fmt::Debug for DncProgramReceiver<'_> {
@@ -283,7 +311,25 @@ impl<'a> DncProgramReceiver<'a> {
             standby: false,
             foreign_bytes: 0,
             declined_input: None,
+            hold: false,
+            held_input: None,
+            decline_first: None,
         }
+    }
+
+    /// Standby: an input request (`TDPP`) is not declined but returned unanswered in
+    /// [`Self::held_input`]; the CNC waits for the answer (reaction time T_R 24 s, HB3). The
+    /// caller then either sends after the operator's confirmation
+    /// ([`DncProgramSender::answering`]) or declines ([`Self::decline_first`]).
+    pub fn hold_inputs(mut self) -> Self {
+        self.hold = true;
+        self
+    }
+
+    /// Answer the held input request `request` with "not ready" (`TDPPF`) before waiting.
+    pub fn decline_first(mut self, request: Vec<u8>) -> Self {
+        self.decline_first = Some(request);
+        self
     }
 
     /// Readiness in the background: wait without a time limit until the CNC outputs (`RDPP`,
@@ -341,8 +387,29 @@ impl<'a> DncProgramReceiver<'a> {
         let standby = self.standby;
         let mut declined: Option<String> = None;
         let mut foreign = 0usize;
+        let mut held: Option<Vec<u8>> = None;
+        let hold = self.hold;
         let mut link =
             Lsv2Link::new(&mut *self.transport, &profile.protocol, clock, self.token.clone(), &mut *self.events);
+        if let Some(request) = self.decline_first.take() {
+            let answered =
+                if link.transport().is_open() { Ok(()) } else { link.transport().open().map_err(LinkError::from) };
+            let mut lines = Vec::new();
+            let declined = answered.and_then(|()| {
+                let reason = "nicht bestätigt";
+                decline(&mut link, &Request::Input(request), block_time(profile), reason, &mut |s| lines.push(s))
+            });
+            for line in lines {
+                note(&mut link, line);
+            }
+            if let Err(err) = declined {
+                let text = match err {
+                    LinkError::Cancelled => "abgebrochen".to_string(),
+                    LinkError::Failed(e) => e.message,
+                };
+                note(&mut link, format!("Ablehnung nicht gesendet: {text}"));
+            }
+        }
         loop {
             let started_at = clock.now();
             let t0 = clock.monotonic();
@@ -359,14 +426,19 @@ impl<'a> DncProgramReceiver<'a> {
                         clock,
                         t0,
                         &mut first_at,
-                        Wait { wait: Some(STANDBY_POLL_S), announce, inputs: Some(&mut inputs) },
+                        Wait { wait: Some(STANDBY_POLL_S), announce, inputs: Some(&mut inputs), hold },
                     );
                     announce = false;
                     if !matches!(polled, Ok(None)) {
                         break polled;
                     }
-                    if let Some(ident) = inputs.pop() {
-                        declined = Some(ident);
+                    if let Some(request) = inputs.pop() {
+                        let (_, ident) = split_code(&request);
+                        if hold {
+                            held = Some(request);
+                        } else {
+                            declined = Some(String::from_utf8_lossy(ident).trim().to_string());
+                        }
                         break Ok(None);
                     }
                     if link.ignored_bytes() >= FOREIGN_MIN_BYTES {
@@ -377,7 +449,14 @@ impl<'a> DncProgramReceiver<'a> {
                     }
                 }
             } else {
-                run_receive(&mut link, profile, clock, t0, &mut first_at, Wait { wait, announce: first, inputs: None })
+                run_receive(
+                    &mut link,
+                    profile,
+                    clock,
+                    t0,
+                    &mut first_at,
+                    Wait { wait, announce: first, inputs: None, hold: false },
+                )
             };
             let mut error: Option<UserFacingError> = None;
             let mut more = false;
@@ -433,6 +512,7 @@ impl<'a> DncProgramReceiver<'a> {
         drop(link);
         self.transport.close();
         self.declined_input = declined;
+        self.held_input = held;
         self.foreign_bytes = foreign;
         results
     }
@@ -467,9 +547,11 @@ struct Wait<'v> {
     wait: Option<f64>,
     /// Open the port, report the modem lines and "bereit".
     announce: bool,
-    /// Standby: collect declined input requests here (identification) and return after the
-    /// wait instead of waiting on.
-    inputs: Option<&'v mut Vec<String>>,
+    /// Standby: collect input requests here (whole request text) and return after the wait
+    /// instead of waiting on.
+    inputs: Option<&'v mut Vec<Vec<u8>>>,
+    /// Standby: leave input requests unanswered (the caller decides).
+    hold: bool,
 }
 
 fn run_receive(
@@ -508,19 +590,25 @@ fn run_receive(
         let Some(request) = request? else { return Ok(None) };
         match &request {
             Request::Input(text) => {
-                let mut log = |s: String| log_lines.push(s);
-                let reason = if how.inputs.is_some() {
-                    "nichts zum Senden bestätigt"
+                if how.hold && how.inputs.is_some() {
+                    note(
+                        link,
+                        format!("CNC fordert an: {} – warte auf die Bestätigung am PC", String::from_utf8_lossy(text)),
+                    );
                 } else {
-                    "PC wartet auf Auslesen, nicht auf Einlesen"
-                };
-                decline(link, &request, block_s, reason, &mut log)?;
-                for line in log_lines.drain(..) {
-                    note(link, line);
+                    let mut log = |s: String| log_lines.push(s);
+                    let reason = if how.inputs.is_some() {
+                        "nichts zum Senden bestätigt"
+                    } else {
+                        "PC wartet auf Auslesen, nicht auf Einlesen"
+                    };
+                    decline(link, &request, block_s, reason, &mut log)?;
+                    for line in log_lines.drain(..) {
+                        note(link, line);
+                    }
                 }
                 if let Some(inputs) = how.inputs.as_mut() {
-                    let (_, ident) = split_code(text);
-                    inputs.push(String::from_utf8_lossy(ident).trim().to_string());
+                    inputs.push(text.clone());
                     return Ok(None);
                 }
             }
@@ -638,6 +726,59 @@ mod tests {
         assert!(results.iter().all(|r| r.raw.is_empty()));
         assert_eq!(receiver.declined_input.as_deref(), Some("%10"));
         // never sends without confirmation: only the not-ready answer
+        assert_eq!(cnc.from_pc, vec!["TDPPF "]);
+    }
+
+    #[test]
+    fn standby_holds_an_input_request_until_the_operator_decides() {
+        let clock = FakeClock::default();
+        let p = profile();
+        let mut cnc = DncCnc::new(&p.protocol, Arc::new(clock.clone()), b"TDPP  %10", &[]);
+        let mut events: Vec<Event> = Vec::new();
+        let token = CancelToken::new();
+        let held = {
+            let mut receiver =
+                DncProgramReceiver::new(&mut cnc, &p, &clock, &token, &mut events).standby().hold_inputs();
+            let results = receiver.receive_all();
+            assert!(results.iter().all(|r| r.raw.is_empty()));
+            assert!(receiver.declined_input.is_none());
+            receiver.held_input.take()
+        };
+        assert_eq!(held.as_deref(), Some(&b"TDPP  %10"[..]));
+        // nothing answered yet: the CNC waits
+        assert!(cnc.from_pc.is_empty(), "{:?}", cnc.from_pc);
+        // confirmed: the held request is answered directly
+        let data = b"%10\r\nN10 G0 X10\r\nN20 M30\r\n";
+        let mut sender =
+            DncProgramSender::new(&mut cnc, &p, &clock, &token, &mut events, false).answering(held.unwrap_or_default());
+        let result = sender.send(&payload(data));
+        assert_eq!(result.state, SendState::Completed, "{:?}", result.error);
+        assert_eq!(cnc.from_pc.first().map(String::as_str), Some("PRPP  %10"));
+        assert_eq!(cnc.from_pc.last().map(String::as_str), Some("T FD"));
+    }
+
+    #[test]
+    fn held_request_not_confirmed_is_declined_when_waiting_again() {
+        let clock = FakeClock::default();
+        let p = profile();
+        let mut cnc = DncCnc::idle(&p.protocol, Arc::new(clock.clone()), &[]);
+        // stops the readiness once the decline is reported
+        struct StopAfterDecline(CancelToken);
+        impl EventSink for StopAfterDecline {
+            fn emit(&mut self, event: Event) {
+                if matches!(&event, Event::Note(text) if text.contains("TDPPF")) {
+                    self.0.cancel();
+                }
+            }
+        }
+        let token = CancelToken::new();
+        let mut events = StopAfterDecline(token.clone());
+        let mut receiver = DncProgramReceiver::new(&mut cnc, &p, &clock, &token, &mut events)
+            .standby()
+            .hold_inputs()
+            .decline_first(b"TDPP  %10".to_vec());
+        let _ = receiver.receive_all();
+        drop(receiver);
         assert_eq!(cnc.from_pc, vec!["TDPPF "]);
     }
 

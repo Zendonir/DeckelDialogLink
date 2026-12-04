@@ -5,6 +5,7 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 ## [Unveröffentlicht]
 
 ### Neu
+- **Anforderung der CNC direkt bestätigen:** Startet man an der CNC Einlesen oder Nachladebetrieb (`TDPP`), während DeckelLink empfangsbereit ist, antwortet DeckelLink nicht mehr sofort „nicht bereit“. Es hält die Anforderung kurz fest, lädt die passende Datei (die geladene, wenn sie dieselbe Nummer hat, sonst die neueste gespeicherte Fassung) und öffnet sofort das Fenster „Übertragung bestätigen“ mit einem Countdown von 20 s. Dort wählt man Einlesen oder Nachladebetrieb und bestätigt Warnungen direkt. Erst der Klick auf STARTEN sendet. ABBRUCH, Ablauf der Zeit oder keine passende Datei: Die CNC bekommt „nicht bereit“ (`TDPPF`), ein Fenster sagt warum. Ob die FP2A 20 s auf die Antwort wartet, ist noch zu prüfen (Prüfliste Nr. 53).
 - **Fortschritt bei DNC extern:** Beim Senden zeigt die Seite „CNC-Dateien“ jetzt einen Fortschrittsbalken mit Bytes, Zeile, Laufzeit und geschätzter Restzeit. Beim Holen zeigt sie die empfangenen Bytes. Bisher stand dort nur „Läuft“.
 
 ### Beobachtet an der FP2A (0.10.0-alpha.13, Nachladetest %7998)
@@ -14,7 +15,16 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 - `G40` im ersten Satz ohne vorherige Bahnkorrektur führte zu „Bahn-Anfang fehlt N1“.
 - Zweiter Versuch mit %9999: DeckelLink liefert im Nachladebetrieb Daten (24,5 KB in 47 s, Pakete `R PP` mit bis zu 110 Zeichen). Ein Stopp an der Maschine kommt bei DeckelLink an.
 
+### Auswertung der Protokolle vom 04.12.2026 (Probleme.zip)
+- Beide Läufe mit `Dialog11_7998_Nachladetest_DNC_1MB_korrigiert.nc` haben funktioniert: 340 KB in 14 min bzw. 12 KB bis zum Abbruch, jeder Block mit `T NB` quittiert.
+- Alle sechs Läufe mit den Dateien `…_V2.nc` endeten nach 2 bis 95 s mit `T BD000` von der Steuerung: Die CNC hat die Übertragung selbst beendet. Diese Dateien haben die Prüfsumme `0000` und `+%` statt `*%` im Kopf des NC-Teils. Die Steuerung selbst schreibt immer `*%` und echte Prüfsummen.
+- `%9999` (866 Bytes, ebenfalls `+%` und `0000`) wurde über DNC extern vollständig gesendet, jeder Block quittiert, stand danach aber nicht im Inhaltsverzeichnis. Die Steuerung hat das Programm nach dem Ende verworfen.
+- `%7998` ist nicht verschwunden, sondern wurde zweimal über „CNC-Dateien → Löschen“ gelöscht (10:49 und 11:09). Beide Sicherungen liegen in `backups/dnc_extern/`.
+
 ### Behoben
+- **ABBRUCH im Nachladebetrieb reagierte erst nach 2 Minuten oder gar nicht:** Nach dem Abbruch wartete DeckelLink bis zu 120 s (Profilwert Verbindungs-Timeout) darauf, `T BD` an die Steuerung loszuwerden. Ein zweiter Klick half nicht. Am 04.12. kam `T BD` so erst nach 2 min an, beim dritten Lauf wurde das Programm vorher beendet. Jetzt versucht DeckelLink das höchstens 10 s lang. Klappt es nicht, steht im Protokoll, dass die Übertragung an der Steuerung beendet werden muss.
+- **Spätes `T BD000` der Steuerung:** Kam die Abbruchmeldung der CNC erst an, als DeckelLink schon wieder empfangsbereit war, antwortete DeckelLink mit `T BDF` („unbekannte Funktion“). Meldungen mit `T` gehören zu einer Übertragung und werden jetzt nur protokolliert, nicht beantwortet.
+- DNC extern: Das Protokoll nannte beim Ausprobieren der Schreibweise immer `%10` (z. B. „Schreibweise „PTPP%10“ abgelehnt“), auch wenn `%9999` angefordert war. Jetzt steht dort die echte Nummer.
 - Während eine Übertragung läuft, stand darunter in Orange „GESPERRT: Ein anderer Vorgang läuft“. Das sah nach einem Fehler aus. Jetzt steht dort neutral, dass weitere Aufträge erst nach dem Ende oder nach ABBRUCH möglich sind.
 - **Nachladebetrieb, Steuerung blieb in der Übertragung hängen:** Endete der Nachladebetrieb durch eine Zeitüberschreitung oder einen Protokollfehler, beendete DeckelLink die Übertragung bisher nur bei sich selbst. Die Steuerung wartete weiter auf Daten. Typischer Fall: Der Speicher ist voll (`T WA`), die Maschine arbeitet nicht ab, und nach 10 Minuten (Quittungs-Timeout Nachladebetrieb) gibt DeckelLink auf. Jetzt sendet DeckelLink wie beim Abbruch per Knopf `T BD` an die Steuerung. Die Meldung sagt dann auch, dass die CNC nach „Speicher voll“ nicht weitergemacht hat. Das gilt ebenso für Senden und für DNC extern.
 

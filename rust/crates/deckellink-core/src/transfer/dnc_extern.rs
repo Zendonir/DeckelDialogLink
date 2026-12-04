@@ -216,7 +216,12 @@ impl IdentStyle {
 
     /// Example for the operator, e.g. `PTPP%10`.
     pub fn label(self) -> String {
-        format!("„PTPP{}“", String::from_utf8_lossy(&self.format("10")))
+        self.label_for("10")
+    }
+
+    /// Spelling with the real program `name`, for the protocol, e.g. `PTPP%9999`.
+    pub fn label_for(self, name: &str) -> String {
+        format!("„PTPP{}“", String::from_utf8_lossy(&self.format(name)))
     }
 }
 
@@ -412,7 +417,7 @@ fn fetch(link: &mut Lsv2Link<'_>, c: &Ctx, name: &str, log: StepLog<'_>) -> Resu
         end_stray_output(link, c, &out.end, log)?;
         if out.end == DncEnd::Finished {
             if !first.confirmed {
-                log(format!("Steuerung akzeptiert die Kennung in der Schreibweise {}", style.label()));
+                log(format!("Steuerung akzeptiert die Kennung in der Schreibweise {}", style.label_for(name)));
             }
             c.ident.set(IdentChoice { style, confirmed: true });
             return Ok(out);
@@ -420,7 +425,7 @@ fn fetch(link: &mut Lsv2Link<'_>, c: &Ctx, name: &str, log: StepLog<'_>) -> Resu
         if first.confirmed || !refused(&out, b"PTPP") {
             return Ok(out);
         }
-        log(format!("Schreibweise {} abgelehnt – nächste versuchen", style.label()));
+        log(format!("Schreibweise {} abgelehnt – nächste versuchen", style.label_for(name)));
         last = Some(out);
     }
     Ok(last.unwrap_or(DncOutput {

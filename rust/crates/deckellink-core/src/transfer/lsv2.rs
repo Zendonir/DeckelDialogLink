@@ -432,7 +432,12 @@ impl<'a> Lsv2Link<'a> {
     // -- sender role ------------------------------------------------------
     /// Send ENQ until the CNC answers ACK0 (or `link_timeout_ms` expires).
     pub fn establish(&mut self) -> Result<(), LinkError> {
-        let deadline = self.clock.monotonic() + ms(self.settings.link_timeout_ms);
+        self.establish_within(ms(self.settings.link_timeout_ms))
+    }
+
+    /// Like [`Self::establish`], but gives up after `limit_s` seconds.
+    pub fn establish_within(&mut self, limit_s: f64) -> Result<(), LinkError> {
+        let deadline = self.clock.monotonic() + limit_s;
         loop {
             self.write(&[ENQ])?;
             let interval_end = self.clock.monotonic() + ms(self.settings.enq_interval_ms);
@@ -459,10 +464,7 @@ impl<'a> Lsv2Link<'a> {
             if self.clock.monotonic() >= deadline {
                 return Err(protocol_error(
                     ErrorKind::Lsv2LinkTimeout,
-                    format!(
-                        "Keine Empfangsbereitschaft (DLE 0) der CNC innerhalb {} ms",
-                        self.settings.link_timeout_ms
-                    ),
+                    format!("Keine Empfangsbereitschaft (DLE 0) der CNC innerhalb {} ms", (limit_s * 1000.0).round()),
                     self.transport.name(),
                 ));
             }

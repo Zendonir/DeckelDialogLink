@@ -3,8 +3,11 @@
 //! operator starts at the CNC:
 //! - Auslesen (`RDPP`): received and stored automatically, with a window "Übertragung läuft"
 //!   and a message at the end or on an abort.
-//! - Einlesen (`TDPP`): declined with `TDPPF` (not ready). DeckelLink never sends without a
-//!   confirmation; the window offers to load the program on the send page.
+//! - Einlesen / Nachladen (`TDPP`): the request is held unanswered, the matching file is
+//!   loaded and the send confirmation opens with a countdown ([`ANSWER_WINDOW`], inside the
+//!   reaction time T_R of 24 s, HB3). Only the operator's confirmation sends; cancelling, an
+//!   expired window or no matching file answers `TDPPF` (not ready). DeckelLink never sends
+//!   without a confirmation.
 //! - Bytes that are no LSV2 (a parameter output on device 5 with other port settings): after
 //!   the line is quiet, DeckelLink waits with the parameter profile and asks the operator to
 //!   start the output again.
@@ -27,6 +30,13 @@ use crate::worker::{Outcome, ReceivedItem, RunningTask, TaskKind};
 
 /// Wait after a failed start (port missing or used by another program).
 const RETRY_AFTER: Duration = Duration::from_secs(30);
+/// Time the operator has to confirm a held input request of the CNC. HB3 gives the CNC a
+/// reaction time T_R of 24 s; whether the FP2A waits that long for `PRPP` is unverified
+/// (docs/VERIFICATION_CHECKLIST.md), so DeckelLink stays below it.
+pub const ANSWER_WINDOW: Duration = Duration::from_secs(20);
+/// Larger files are offered for Nachladebetrieb (the FP2A buffered about 340 KB on
+/// 2026-12-04); the operator can switch in the confirmation.
+const DRIP_FEED_FROM_BYTES: usize = 300_000;
 /// Wait for the restarted parameter output (seconds).
 const PARAM_RESTART_WAIT_MS: u64 = 180_000;
 
@@ -51,6 +61,8 @@ pub struct StandbyResult {
     pub foreign: usize,
     /// Identification of a declined input request (`%10`).
     pub input: Option<String>,
+    /// Input request held unanswered (`TDPP  %10`), waits for the operator.
+    pub held: Option<Vec<u8>>,
     /// Port problem (could not open, line error) without data.
     pub error: Option<UserFacingError>,
     pub cancelled: bool,
@@ -69,6 +81,30 @@ pub struct StandbyState {
     /// The running parameter read was started by the readiness (messages at start and end).
     pub auto_param: bool,
     pub param_started: bool,
+    /// Input request of the CNC waiting for the send confirmation.
+    pub held: Option<HeldRequest>,
+    /// Request to answer "not ready" when the readiness starts again.
+    pub decline: Option<Vec<u8>>,
+}
+
+/// Input request (`TDPP`) the CNC waits on while the operator decides.
+#[derive(Debug, Clone)]
+pub struct HeldRequest {
+    pub request: Vec<u8>,
+    /// Program name (`9999`).
+    pub name: String,
+    pub since: Instant,
+}
+
+impl HeldRequest {
+    /// Seconds left to confirm.
+    pub fn remaining_s(&self) -> u64 {
+        ANSWER_WINDOW.saturating_sub(self.since.elapsed()).as_secs()
+    }
+
+    pub fn expired(&self) -> bool {
+        self.since.elapsed() >= ANSWER_WINDOW
+    }
 }
 
 impl StandbyState {
@@ -92,11 +128,20 @@ impl DeckelApp {
             && self.profile.protocol.is_lsv2()
             && self.task.is_none()
             && self.extra.draft.is_none()
+            && self.standby.held.is_none()
     }
 
     /// Start, stop or poll the readiness; called once per frame.
     pub(crate) fn standby_update(&mut self) {
         self.poll_standby();
+        if let Some(held) = &self.standby.held {
+            if held.expired() {
+                self.dialog = None;
+                self.drop_held("keine Bestätigung innerhalb der Wartezeit der CNC");
+            } else {
+                self.ctx.request_repaint_after(Duration::from_millis(250));
+            }
+        }
         if self.standby.task.is_none() {
             if self.standby_allowed() && self.standby.retry_at.is_none_or(|t| Instant::now() >= t) {
                 self.start_standby();
@@ -112,12 +157,18 @@ impl DeckelApp {
         let archive = ReceiveArchive::new(self.paths.clone());
         self.standby.transfer = false;
         self.standby.bytes = 0;
+        let decline = self.standby.decline.take();
         let job = move |token: &deckellink_core::clock::CancelToken,
                         sink: &mut dyn deckellink_core::transfer::EventSink| {
             let clock = SystemClock::default();
-            let mut receiver = DncProgramReceiver::new(transport.as_mut(), &profile, &clock, token, sink).standby();
+            let mut receiver =
+                DncProgramReceiver::new(transport.as_mut(), &profile, &clock, token, sink).standby().hold_inputs();
+            if let Some(request) = decline {
+                receiver = receiver.decline_first(request);
+            }
             let results = receiver.receive_all();
-            let (foreign, input) = (receiver.foreign_bytes, receiver.declined_input.clone());
+            let (foreign, input, held) =
+                (receiver.foreign_bytes, receiver.declined_input.clone(), receiver.held_input.take());
             drop(receiver);
             let cancelled = results.iter().all(|r| r.state == ReceiveState::Cancelled && r.raw.is_empty());
             let error = results.iter().find(|r| r.raw.is_empty()).and_then(|r| r.error.clone());
@@ -133,7 +184,7 @@ impl DeckelApp {
                     (result, Some(program), stored)
                 })
                 .collect();
-            Outcome::Standby(Box::new(StandbyResult { items, foreign, input, error, cancelled }))
+            Outcome::Standby(Box::new(StandbyResult { items, foreign, input, held, error, cancelled }))
         };
         match RunningTask::spawn(TaskKind::Standby, &self.ctx, job) {
             Ok(task) => self.standby.task = Some(task),
@@ -263,6 +314,10 @@ impl DeckelApp {
                 running: false,
                 requested: None,
             });
+            return;
+        }
+        if let Some(request) = result.held {
+            self.offer_held_request(request);
             return;
         }
         if let Some(ident) = result.input {
@@ -410,6 +465,80 @@ impl DeckelApp {
         });
     }
 
+    /// The CNC asks for a program and waits: load the matching file and open the send
+    /// confirmation. Nothing is sent before the operator confirms.
+    fn offer_held_request(&mut self, request: Vec<u8>) {
+        let ident = String::from_utf8_lossy(request.get(4..).unwrap_or_default()).into_owned();
+        let name = requested_name(&ident);
+        self.log.info(format!("Automatischer Empfang: CNC fordert %{name} an – Bestätigung am PC erforderlich"));
+        let fits = |p: &crate::logic::LoadedProgram| {
+            p.payload.as_ref().is_some_and(|payload| {
+                deckellink_core::transfer::dnc_transfer::adapt_program_name(&ident, &payload.data).is_ok()
+                    && deckellink_core::nc::d11::program_names(&payload.data).first() == Some(&name)
+            })
+        };
+        if !self.program.as_ref().is_some_and(fits) {
+            let dirs = deckellink_core::history::version_dirs(
+                &[self.ext.pc_dir.clone().unwrap_or_else(|| self.paths.received.clone()), self.paths.received.clone()],
+                &self.paths.backups,
+            );
+            if let Some(version) = deckellink_core::history::find_versions(&dirs, &name).first() {
+                let path = version.path.clone();
+                self.load_file(&path);
+            }
+        }
+        let usable = self.program.as_ref().and_then(|p| p.payload.as_ref()).is_some_and(|payload| {
+            deckellink_core::transfer::dnc_transfer::adapt_program_name(&ident, &payload.data).is_ok()
+        });
+        // warnings are confirmed in the dialog itself (the CNC does not wait for the send page)
+        let gate = crate::logic::evaluate_send_gate(
+            self.program.as_ref(),
+            self.simulation(),
+            &self.target(),
+            self.busy(),
+            true,
+        );
+        if !usable || !gate.allowed {
+            self.decline_held(request, &name, "keine passende, sendefertige Datei geladen");
+            return;
+        }
+        let size = self.program.as_ref().and_then(|p| p.payload.as_ref()).map_or(0, |p| p.data.len());
+        self.page = Page::Transfer;
+        self.standby.notice = None;
+        self.standby.held = Some(HeldRequest { request, name, since: Instant::now() });
+        self.dialog = Some(crate::app::Dialog::ConfirmSend {
+            drip_feed: size >= DRIP_FEED_FROM_BYTES,
+            drip_ack: false,
+            suppress: false,
+        });
+    }
+
+    /// The operator did not confirm (or could not): answer "not ready" with the next readiness.
+    pub(crate) fn decline_held(&mut self, request: Vec<u8>, name: &str, reason: &str) {
+        self.log.info(format!("Automatischer Empfang: %{name} nicht gesendet ({reason}) – CNC erhält „nicht bereit“"));
+        self.standby.decline = Some(request);
+        self.standby.notice = Some(Notice {
+            kind: StatusKind::Warning,
+            title: format!("%{name} nicht gesendet"),
+            lines: vec![
+                format!("Die CNC hat %{name} angefordert: {reason}."),
+                "DeckelLink sendet nie ohne Bestätigung und antwortet der CNC mit „nicht bereit“.".into(),
+                "Datei laden und an der CNC das Einlesen bzw. den Nachladebetrieb erneut starten – DeckelLink fragt \
+                 dann wieder nach."
+                    .into(),
+            ],
+            running: false,
+            requested: Some(name.to_string()),
+        });
+    }
+
+    /// Confirmation dialog closed without sending, or the window expired.
+    pub(crate) fn drop_held(&mut self, reason: &str) {
+        if let Some(held) = self.standby.held.take() {
+            self.decline_held(held.request, &held.name, reason);
+        }
+    }
+
     /// Load the newest stored version of `name` on the send page (nothing is sent).
     pub(crate) fn standby_load_requested(&mut self, name: &str) {
         let dirs = deckellink_core::history::version_dirs(
@@ -458,7 +587,7 @@ mod tests {
     }
 
     fn empty() -> StandbyResult {
-        StandbyResult { items: Vec::new(), foreign: 0, input: None, error: None, cancelled: false }
+        StandbyResult { items: Vec::new(), foreign: 0, input: None, held: None, error: None, cancelled: false }
     }
 
     #[test]
@@ -469,6 +598,45 @@ mod tests {
         assert_eq!(notice.requested.as_deref(), Some("10"));
         assert!(notice.title.contains("%10"));
         assert!(app.task.is_none(), "nothing is started");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn held_request_without_a_file_is_declined_with_the_next_readiness() {
+        let (mut app, root) = app("held-none");
+        app.standby_finished(StandbyResult { held: Some(b"TDPP  %4711".to_vec()), ..empty() });
+        assert!(app.standby.held.is_none());
+        assert_eq!(app.standby.decline.as_deref(), Some(&b"TDPP  %4711"[..]));
+        let notice = app.standby.notice.clone().unwrap();
+        assert!(notice.title.contains("%4711"), "{notice:?}");
+        assert!(app.task.is_none() && app.dialog.is_none(), "nothing is started");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn held_request_opens_the_confirmation_and_nothing_is_sent_without_it() {
+        let (mut app, root) = app("held-file");
+        let file = app.paths.received.join("Programm_10.nc");
+        std::fs::create_dir_all(&app.paths.received).unwrap();
+        // DIALOG 11 part checksum: sum of the bytes from `%` to before `?` without CR, LF, spaces
+        let part = |body: &str| {
+            let sum = body
+                .bytes()
+                .filter(|b| !matches!(b, b'\r' | b'\n' | b' '))
+                .fold(0u16, |a, b| a.wrapping_add(u16::from(b)));
+            format!("{body}?\r\n{sum:04X}\r\n\r\n")
+        };
+        let data = part("%10   ( -D11-000028- - - )\r\n")
+            + &part("%10*%   ( -D11-000028- - - )\r\nN10 G54\r\nN20 G0 X10\r\nN30 M30\r\n");
+        std::fs::write(&file, data).unwrap();
+        app.standby_finished(StandbyResult { held: Some(b"TDPP  %10".to_vec()), ..empty() });
+        assert!(app.standby.held.is_some(), "{:?}", app.log.entries);
+        assert!(matches!(app.dialog, Some(crate::app::Dialog::ConfirmSend { drip_feed: false, .. })));
+        assert!(app.task.is_none(), "nothing is sent before the confirmation");
+        app.handle(crate::app::Action::CloseConfirm);
+        assert!(app.standby.held.is_none());
+        assert_eq!(app.standby.decline.as_deref(), Some(&b"TDPP  %10"[..]));
+        assert!(app.task.is_none());
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -1475,9 +1475,9 @@ fn settings_page(app: &mut DeckelApp, ui: &mut Ui) {
             .changed();
         ui.label(
             RichText::new(
-                "Nur Empfangen läuft automatisch. Will die CNC einlesen, antwortet DeckelLink „nicht bereit“ und \
-                 bietet an, die Datei zum Senden zu laden – gesendet wird erst nach Bestätigung. Die Schnittstelle \
-                 ist dabei durch DeckelLink belegt.",
+                "Nur Empfangen läuft automatisch. Will die CNC einlesen oder nachladen, lädt DeckelLink die passende \
+                 Datei und zeigt 20 s lang die Bestätigung – gesendet wird erst nach dem Klick, sonst antwortet \
+                 DeckelLink „nicht bereit“. Die Schnittstelle ist dabei durch DeckelLink belegt.",
             )
             .color(DIM),
         );
@@ -1594,6 +1594,28 @@ fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack:
         app.push(Action::CloseDialog);
         return;
     };
+    let held = app.standby.held.clone();
+    if let Some(held) = &held {
+        message(ui, Tone::Error, &format!("CNC fordert %{} an und wartet", held.name), |ui| {
+            ui.label(
+                RichText::new(format!("Noch {} s – danach antwortet DeckelLink „nicht bereit“.", held.remaining_s()))
+                    .strong()
+                    .size(16.0),
+            );
+            ui.label(
+                "Nach der Bestätigung sendet DeckelLink sofort. Einlesen oder Nachladebetrieb wählt die CNC; hier nur \
+                 angeben, was an der CNC gestartet wurde (Nachladebetrieb wartet länger auf „Speicher frei“).",
+            );
+            let mut drip = drip_feed;
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut drip, false, "Einlesen");
+                ui.radio_value(&mut drip, true, "Nachladebetrieb");
+            });
+            if drip != drip_feed {
+                app.dialog = Some(Dialog::ConfirmSend { drip_feed: drip, drip_ack: false, suppress });
+            }
+        });
+    }
     let verified = app.profile.verification_status == VerificationStatus::Verified;
     fields(
         ui,
@@ -1628,17 +1650,30 @@ fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack:
         });
     }
     let warnings: Vec<String> = program.analysis.warnings().map(|w| w.message.clone()).collect();
+    let mut warnings_ok = true;
     if !warnings.is_empty() {
-        message(ui, Tone::Warn, "Bestätigte Warnungen", |ui| {
+        let title = if app.ack_warnings { "Bestätigte Warnungen" } else { "Warnungen" };
+        message(ui, Tone::Warn, title, |ui| {
             for warning in &warnings {
                 ui.label(format!("- {warning}"));
+            }
+            if held.is_some() && !app.ack_warnings {
+                // the CNC is waiting: the warnings are confirmed here instead of on the send page
+                let mut ack = false;
+                if ui.checkbox(&mut ack, "Warnungen geprüft und akzeptiert").changed() {
+                    app.ack_warnings = ack;
+                }
+                warnings_ok = false;
             }
         });
     }
     ui.label(RichText::new(SCOPE_NOTICE).color(DIM));
     if app.profile.protocol.is_lsv2() {
         message(ui, Tone::Info, "DNC lokal (Handbuch 3)", |ui| {
-            ui.label(if drip_feed {
+            ui.label(if held.is_some() {
+                "Die Anforderung der CNC (TDPP) liegt bereits vor: DeckelLink antwortet nach der Bestätigung mit \
+                 PRPP und liefert die Daten nur, wenn die CNC sie mit T NB anfordert."
+            } else if drip_feed {
                 "Nach der Bestätigung wartet DeckelLink auf die Anforderung der CNC (TDPP). An der CNC das \
                  Programm im Nachladebetrieb (Gerät 6) wählen und dort starten. DeckelLink liefert die Daten \
                  nur, wenn die CNC sie mit T NB anfordert."
@@ -1685,7 +1720,8 @@ fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack:
     } else {
         "ÜBERTRAGUNG STARTEN"
     };
-    let (cancelled, confirmed) = dialog_keys(ui, "ABBRUCH", label, !drip_feed || drip_ack, mode_fill(simulation));
+    let (cancelled, confirmed) =
+        dialog_keys(ui, "ABBRUCH", label, (!drip_feed || drip_ack) && warnings_ok, mode_fill(simulation));
     if cancelled {
         app.push(Action::CloseConfirm);
     }

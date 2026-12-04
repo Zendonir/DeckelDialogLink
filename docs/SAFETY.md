@@ -37,7 +37,7 @@ Programmstart, Achsbewegungen, Betriebsartenwahl oder ein frei beschreibbares Be
 
 ## DNC lokal (Gerät 6, ab 0.10.0-alpha.7)
 
-Mit einem LSV2-Profil arbeitet DeckelLink nach dem DNC-Protokoll des Steuerungshandbuchs 3. Den Anstoß gibt immer der Bediener an der CNC (`TDPP` zum Einlesen/Nachladen, `RDPP` zum Auslesen). DeckelLink beantwortet `TDPP` nur, wenn eine Datei auf dem PC unmittelbar vorher ausgewählt und bestätigt wurde, und überträgt sie genau einmal. Ohne Bestätigung antwortet DeckelLink mit `TDPPF ` (nicht bereit). Abbruch am PC sendet `T BD`.
+Mit einem LSV2-Profil arbeitet DeckelLink nach dem DNC-Protokoll des Steuerungshandbuchs 3. Den Anstoß gibt immer der Bediener an der CNC (`TDPP` zum Einlesen/Nachladen, `RDPP` zum Auslesen). DeckelLink beantwortet `TDPP` nur, wenn eine Datei auf dem PC unmittelbar vorher ausgewählt und bestätigt wurde, und überträgt sie genau einmal. Kommt `TDPP`, während DeckelLink nur empfangsbereit ist, hält DeckelLink die Anforderung höchstens 20 s offen und zeigt die Bestätigung mit der passenden Datei; gesendet wird erst nach dem Klick des Bedieners. Ohne Bestätigung antwortet DeckelLink mit `TDPPF ` (nicht bereit). Abbruch am PC sendet `T BD` (höchstens 10 s Versuch).
 
 ### DNC extern (seit 0.10.0-alpha.9, Entscheidung des Benutzers vom 03.12.2026)
 
