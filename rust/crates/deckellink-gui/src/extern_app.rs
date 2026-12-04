@@ -17,7 +17,8 @@ use deckellink_core::error::UserFacingError;
 use deckellink_core::history::{diff_lines, find_versions, version_dirs, Version};
 use deckellink_core::transfer::dnc::{DncEnd, DncOutput};
 use deckellink_core::transfer::dnc_extern::{
-    check_name, directory_names, run_extern, same_content, ExternJob, ExternOptions, ExternReport, TOOL_TABLE,
+    check_name, directory_names, run_extern, same_content, typed_program, ExternJob, ExternOptions, ExternReport,
+    TOOL_TABLE,
 };
 use deckellink_core::transfer::lsv2::LinkError;
 use deckellink_core::transport::describe;
@@ -463,12 +464,14 @@ impl DeckelApp {
     fn dialog_job(&self, dialog: &ExternDialog) -> Result<ExternJob, String> {
         match dialog {
             ExternDialog::Send { path, to } => {
+                let to = &typed_program(to);
                 check_name(to, true)?;
                 Ok(ExternJob::Send { name: to.clone(), data: self.prepared(path, to)? })
             }
             ExternDialog::SendMany { items } => {
                 let mut jobs = Vec::new();
                 for (path, to) in items {
+                    let to = &typed_program(to);
                     let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                     check_name(to, true).map_err(|e| format!("{file}: {e}"))?;
                     if jobs.iter().any(|(n, _): &(String, Vec<u8>)| n == to) {
@@ -480,6 +483,7 @@ impl DeckelApp {
                 Ok(ExternJob::SendMany(jobs))
             }
             ExternDialog::Copy { from, to } => {
+                let to = &typed_program(to);
                 check_name(to, true)?;
                 if self.ext.cnc.iter().any(|n| n == to) {
                     return Err(format!("%{to} gibt es in der Steuerung schon."));
@@ -487,6 +491,7 @@ impl DeckelApp {
                 Ok(ExternJob::Copy { from: from.clone(), to: to.clone() })
             }
             ExternDialog::Rename { from, to, typed } => {
+                let to = &typed_program(to);
                 check_name(to, true)?;
                 if typed.trim() != from.as_str() {
                     return Err(format!("Zum Bestätigen die alte Nummer {from} eintippen."));
@@ -526,7 +531,7 @@ impl DeckelApp {
 
     /// Show the stored versions of program `name` (PC folder, received files, backups).
     pub fn open_history(&mut self, name: &str) {
-        let name = name.trim().trim_start_matches('%').to_string();
+        let name = name.trim().to_string();
         let dirs = version_dirs(&[self.pc_dir(), self.paths.received.clone()], &self.paths.backups);
         let versions = find_versions(&dirs, &name);
         if versions.is_empty() {

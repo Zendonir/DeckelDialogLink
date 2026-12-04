@@ -16,7 +16,7 @@ use crate::model::Profile;
 use crate::nc::{d11, TransformResult};
 use crate::storage::sha256_hex;
 use crate::transfer::dnc::{
-    decline, serve_input, serve_output, wait_request, DncEnd, DncInput, DncOutput, Request, NEXT_REQUEST_S,
+    decline, serve_input, serve_output, split_code, wait_request, DncEnd, DncInput, DncOutput, Request, NEXT_REQUEST_S,
 };
 use crate::transfer::lsv2::{ms, protocol_error, LinkError, Lsv2Link};
 use crate::transfer::{
@@ -251,6 +251,12 @@ pub struct DncProgramReceiver<'a> {
     events: &'a mut dyn EventSink,
     /// Details of the exchange (set after `receive`).
     pub output: Option<DncOutput>,
+    /// Readiness without a time limit (see [`DncProgramReceiver::standby`]).
+    standby: bool,
+    /// Standby only: number of bytes that were not LSV2 (another device or other port settings).
+    pub foreign_bytes: usize,
+    /// Standby only: identification of an input request (`TDPP`) of the CNC, declined.
+    pub declined_input: Option<String>,
 }
 
 impl std::fmt::Debug for DncProgramReceiver<'_> {
@@ -267,10 +273,29 @@ impl<'a> DncProgramReceiver<'a> {
         token: &'a CancelToken,
         events: &'a mut dyn EventSink,
     ) -> Self {
-        Self { transport, profile, clock, token, events, output: None }
+        Self {
+            transport,
+            profile,
+            clock,
+            token,
+            events,
+            output: None,
+            standby: false,
+            foreign_bytes: 0,
+            declined_input: None,
+        }
     }
 
-    /// Receive one program; never panics.
+    /// Readiness in the background: wait without a time limit until the CNC outputs (`RDPP`,
+    /// then like [`Self::receive_all`]), asks for a program (`TDPP`: declined with `TDPPF`, the
+    /// identification is kept in [`Self::declined_input`], DeckelLink never sends without
+    /// confirmation) or bytes arrive that are no LSV2 (kept in [`Self::foreign_bytes`] after the
+    /// line has been quiet for [`FOREIGN_SILENCE_S`]). Cancelling ends it.
+    pub fn standby(mut self) -> Self {
+        self.standby = true;
+        self
+    }
+
     /// Receive one program; never panics.
     pub fn receive(&mut self) -> ReceiveResult {
         let mut results = self.receive_programs(false);
@@ -313,6 +338,9 @@ impl<'a> DncProgramReceiver<'a> {
         let port = self.transport.name();
         let simulated = self.transport.is_simulated();
         let mut results: Vec<ReceiveResult> = Vec::new();
+        let standby = self.standby;
+        let mut declined: Option<String> = None;
+        let mut foreign = 0usize;
         let mut link =
             Lsv2Link::new(&mut *self.transport, &profile.protocol, clock, self.token.clone(), &mut *self.events);
         loop {
@@ -321,7 +349,36 @@ impl<'a> DncProgramReceiver<'a> {
             let mut first_at = None;
             let first = results.is_empty();
             let wait = if first { optional_ms(profile.receive.first_byte_timeout_ms) } else { Some(NEXT_REQUEST_S) };
-            let outcome = run_receive(&mut link, profile, clock, t0, &mut first_at, wait, first);
+            let outcome = if first && standby {
+                let mut announce = true;
+                loop {
+                    let mut inputs = Vec::new();
+                    let polled = run_receive(
+                        &mut link,
+                        profile,
+                        clock,
+                        t0,
+                        &mut first_at,
+                        Wait { wait: Some(STANDBY_POLL_S), announce, inputs: Some(&mut inputs) },
+                    );
+                    announce = false;
+                    if !matches!(polled, Ok(None)) {
+                        break polled;
+                    }
+                    if let Some(ident) = inputs.pop() {
+                        declined = Some(ident);
+                        break Ok(None);
+                    }
+                    if link.ignored_bytes() >= FOREIGN_MIN_BYTES {
+                        break drain_foreign(&mut link, clock).map(|n| {
+                            foreign = n;
+                            None
+                        });
+                    }
+                }
+            } else {
+                run_receive(&mut link, profile, clock, t0, &mut first_at, Wait { wait, announce: first, inputs: None })
+            };
             let mut error: Option<UserFacingError> = None;
             let mut more = false;
             let (state, end_reason, raw) = match outcome {
@@ -375,8 +432,44 @@ impl<'a> DncProgramReceiver<'a> {
         link.emit(Event::ReceiveState(state));
         drop(link);
         self.transport.close();
+        self.declined_input = declined;
+        self.foreign_bytes = foreign;
         results
     }
+}
+
+/// Standby: length of one wait for a request before the line is checked for foreign bytes.
+pub const STANDBY_POLL_S: f64 = 1.0;
+/// Standby: this many bytes outside of LSV2 frames count as data of another kind.
+pub const FOREIGN_MIN_BYTES: usize = 16;
+/// Standby: foreign data has ended when the line has been quiet this long.
+pub const FOREIGN_SILENCE_S: f64 = 2.0;
+/// Standby: never drain foreign data longer than this.
+const FOREIGN_MAX_S: f64 = 600.0;
+
+/// Read and discard until the line has been quiet for [`FOREIGN_SILENCE_S`]; number of
+/// foreign bytes.
+fn drain_foreign(link: &mut Lsv2Link<'_>, clock: &dyn Clock) -> Result<usize, LinkError> {
+    let start = clock.monotonic();
+    loop {
+        let before = link.bytes_read;
+        link.wait_event(Some(FOREIGN_SILENCE_S))?;
+        link.queue_clear();
+        if link.bytes_read == before || clock.monotonic() - start > FOREIGN_MAX_S {
+            return Ok(link.ignored_bytes());
+        }
+    }
+}
+
+/// How [`run_receive`] waits.
+struct Wait<'v> {
+    /// Time limit for the request (`None` = no limit).
+    wait: Option<f64>,
+    /// Open the port, report the modem lines and "bereit".
+    announce: bool,
+    /// Standby: collect declined input requests here (identification) and return after the
+    /// wait instead of waiting on.
+    inputs: Option<&'v mut Vec<String>>,
 }
 
 fn run_receive(
@@ -385,10 +478,10 @@ fn run_receive(
     clock: &dyn Clock,
     t0: f64,
     first_at: &mut Option<chrono::DateTime<chrono::FixedOffset>>,
-    wait: Option<f64>,
-    first: bool,
+    mut how: Wait<'_>,
 ) -> Result<Option<DncOutput>, LinkError> {
     let block_s = block_time(profile);
+    let (wait, first) = (how.wait, how.announce);
     if first {
         link.emit(Event::ReceiveState(ReceiveState::OpeningPort));
     }
@@ -400,7 +493,9 @@ fn run_receive(
         link.emit(Event::Modem(status));
         note(link, "bereit – an der CNC Auslesen (DNC lokal, Gerät 6) starten".into());
     }
-    link.emit(Event::ReceiveState(ReceiveState::Listening));
+    if first || how.inputs.is_none() {
+        link.emit(Event::ReceiveState(ReceiveState::Listening));
+    }
     let mut log_lines: Vec<String> = Vec::new();
     loop {
         let request = {
@@ -412,11 +507,21 @@ fn run_receive(
         }
         let Some(request) = request? else { return Ok(None) };
         match &request {
-            Request::Input(_) => {
+            Request::Input(text) => {
                 let mut log = |s: String| log_lines.push(s);
-                decline(link, &request, block_s, "PC wartet auf Auslesen, nicht auf Einlesen", &mut log)?;
+                let reason = if how.inputs.is_some() {
+                    "nichts zum Senden bestätigt"
+                } else {
+                    "PC wartet auf Auslesen, nicht auf Einlesen"
+                };
+                decline(link, &request, block_s, reason, &mut log)?;
                 for line in log_lines.drain(..) {
                     note(link, line);
+                }
+                if let Some(inputs) = how.inputs.as_mut() {
+                    let (_, ident) = split_code(text);
+                    inputs.push(String::from_utf8_lossy(ident).trim().to_string());
+                    return Ok(None);
                 }
             }
             Request::Output(text) => {
@@ -504,6 +609,51 @@ mod tests {
         assert!(results.iter().all(|r| r.state == ReceiveState::Completed));
         assert_eq!(results[1].raw, b"%10\r\nN10 G0\r\n");
         assert_eq!(cnc.from_pc.iter().filter(|m| m.starts_with("PTPP")).count(), 2);
+    }
+
+    #[test]
+    fn standby_receives_when_the_cnc_outputs() {
+        let clock = FakeClock::default();
+        let p = profile();
+        let mut cnc = DncCnc::new(&p.protocol, Arc::new(clock.clone()), b"RDPP  %%1", &[b"%%1\r\n?\r\n0000\r\n"]);
+        let mut events: Vec<Event> = Vec::new();
+        let token = CancelToken::new();
+        let mut receiver = DncProgramReceiver::new(&mut cnc, &p, &clock, &token, &mut events).standby();
+        let results = receiver.receive_all();
+        assert_eq!(results[0].state, ReceiveState::Completed);
+        assert_eq!(results[0].raw, b"%%1\r\n?\r\n0000\r\n");
+        assert_eq!((receiver.foreign_bytes, receiver.declined_input.clone()), (0, None));
+        assert!(events.iter().any(|e| matches!(e, Event::ReceiveState(ReceiveState::Receiving))));
+    }
+
+    #[test]
+    fn standby_declines_an_input_request_and_reports_it() {
+        let clock = FakeClock::default();
+        let p = profile();
+        let mut cnc = DncCnc::new(&p.protocol, Arc::new(clock.clone()), b"TDPP  %10", &[]);
+        let mut events: Vec<Event> = Vec::new();
+        let token = CancelToken::new();
+        let mut receiver = DncProgramReceiver::new(&mut cnc, &p, &clock, &token, &mut events).standby();
+        let results = receiver.receive_all();
+        assert!(results.iter().all(|r| r.raw.is_empty()));
+        assert_eq!(receiver.declined_input.as_deref(), Some("%10"));
+        // never sends without confirmation: only the not-ready answer
+        assert_eq!(cnc.from_pc, vec!["TDPPF "]);
+    }
+
+    #[test]
+    fn standby_reports_foreign_data_after_the_line_is_quiet() {
+        let clock = FakeClock::default();
+        let p = profile();
+        let mut cnc = DncCnc::idle(&p.protocol, Arc::new(clock.clone()), &[]);
+        cnc.noise(&[0x7Fu8; 300]);
+        let mut events: Vec<Event> = Vec::new();
+        let token = CancelToken::new();
+        let mut receiver = DncProgramReceiver::new(&mut cnc, &p, &clock, &token, &mut events).standby();
+        let results = receiver.receive_all();
+        assert!(results.iter().all(|r| r.raw.is_empty()));
+        assert_eq!(receiver.foreign_bytes, 300);
+        assert!(cnc.from_pc.is_empty());
     }
 
     #[test]

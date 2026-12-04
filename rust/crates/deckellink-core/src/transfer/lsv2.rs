@@ -275,6 +275,8 @@ pub struct Lsv2Link<'a> {
     pub repetitions: usize,
     /// Telegram texts received in one exchange and not yet processed (DNC layer).
     pub inbox: VecDeque<Vec<u8>>,
+    /// All bytes read from the port (also bytes that are not LSV2).
+    pub bytes_read: usize,
 }
 
 impl std::fmt::Debug for Lsv2Link<'_> {
@@ -310,7 +312,19 @@ impl<'a> Lsv2Link<'a> {
             telegrams_sent: 0,
             repetitions: 0,
             inbox: VecDeque::new(),
+            bytes_read: 0,
         }
+    }
+
+    /// Bytes read so far that were no part of an LSV2 frame (data of another device or with
+    /// other port settings, e.g. a parameter output at 4800 baud).
+    pub fn ignored_bytes(&self) -> usize {
+        self.decoder.ignored_bytes
+    }
+
+    /// Drop decoded events that were not processed (standby, foreign data).
+    pub fn queue_clear(&mut self) {
+        self.queue.clear();
     }
 
     pub fn transport_name(&self) -> String {
@@ -398,6 +412,7 @@ impl<'a> Lsv2Link<'a> {
             let data = self.transport.read(self.read_size, &self.token)?;
             self.check()?;
             if !data.is_empty() {
+                self.bytes_read = self.bytes_read.saturating_add(data.len());
                 self.events.emit(Event::Traffic(TrafficEvent {
                     direction: Direction::Rx,
                     timestamp: self.clock.now(),

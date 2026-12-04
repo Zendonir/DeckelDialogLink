@@ -169,6 +169,12 @@ pub enum Action {
     OpenRawFolder,
     /// Start or end the DNC receive (LSV2 profile only).
     ToggleDnc,
+    /// Close the message window of the readiness.
+    StandbyClose,
+    /// Abort the transfer the readiness is receiving.
+    StandbyCancel,
+    /// Load the newest version of a program the CNC asked for on the send page.
+    StandbyLoad(String),
 }
 
 /// Open modal dialog.
@@ -280,6 +286,8 @@ pub struct DeckelApp {
     pub dnc_count: usize,
     /// Start of the current receive (a failure within seconds is a port problem, not a timeout).
     pub receive_started_at: Option<std::time::Instant>,
+    /// Readiness in the background (receives what the operator outputs at the CNC).
+    pub standby: crate::standby_app::StandbyState,
 }
 
 impl std::fmt::Debug for DeckelApp {
@@ -371,6 +379,7 @@ impl DeckelApp {
             dnc_active: false,
             dnc_count: 0,
             receive_started_at: None,
+            standby: crate::standby_app::StandbyState::default(),
             config,
         };
         app.refresh_archive();
@@ -383,7 +392,7 @@ impl DeckelApp {
     }
 
     pub fn busy(&self) -> bool {
-        self.task.is_some()
+        self.task.is_some() || self.standby.transfer
     }
 
     /// True only with the built-in test CNC (automated tests, self test).
@@ -464,6 +473,7 @@ impl DeckelApp {
             self.handle(action);
         }
         self.poll_task();
+        self.standby_update();
         self.run_update();
         if self.sim.update() {
             self.ctx.request_repaint_after(std::time::Duration::from_millis(30));
@@ -535,7 +545,11 @@ impl DeckelApp {
                 }
                 self.dialog = None;
             }
+            Action::StandbyClose => self.standby.notice = None,
+            Action::StandbyCancel => self.cancel_standby_transfer(),
+            Action::StandbyLoad(name) => self.standby_load_requested(&name),
             Action::Cancel => {
+                self.cancel_standby_transfer();
                 if let Some(task) = &self.task {
                     task.cancel();
                     self.log.warn(format!("{} durch Benutzer abgebrochen", task.kind.label()));
@@ -814,6 +828,8 @@ impl DeckelApp {
             + Send
             + 'static,
     {
+        // every job needs the interface: the readiness gives it back first
+        self.stop_standby();
         match RunningTask::spawn(kind, &self.ctx, job) {
             Ok(task) => {
                 self.set_status(StatusKind::Active, format!("{} läuft …", kind.label()));
@@ -860,6 +876,7 @@ impl DeckelApp {
             }
             Event::ReceiveState(state) => {
                 if matches!(kind, TaskKind::ParamRead) {
+                    self.standby_param_event(state);
                     self.param.status = Some((StatusKind::Active, format!("Parameter: {}", state.label())));
                 } else {
                     self.receive_state = state;
@@ -911,7 +928,12 @@ impl DeckelApp {
                 }
                 self.receive_finished(&result, program, stored, true);
             }
-            Outcome::ParamsRead { result, program, stored } => self.parameter_read_finished(&result, program, stored),
+            Outcome::ParamsRead { result, program, stored } => {
+                self.parameter_read_finished(&result, program, stored);
+                self.standby_param_finished();
+            }
+            // handled by the readiness itself
+            Outcome::Standby(_) => {}
             Outcome::ParamsWritten(result) => self.parameter_write_finished(result),
             Outcome::Loopback(result) => self.loopback_finished(result),
             Outcome::Format(result) => self.format_finished(result),
@@ -948,7 +970,7 @@ impl DeckelApp {
         self.last_send = Some(result);
     }
 
-    fn receive_finished(
+    pub(crate) fn receive_finished(
         &mut self,
         result: &ReceiveResult,
         program: Option<ReceivedProgram>,
@@ -1043,12 +1065,21 @@ impl DeckelApp {
     }
 
     fn start_parameter_read(&mut self) {
+        self.standby.auto_param = false;
+        self.start_parameter_read_waiting(0);
+    }
+
+    /// Parameter read; `wait_ms` > 0 replaces the wait for the first byte of the profile.
+    pub(crate) fn start_parameter_read_waiting(&mut self, wait_ms: u64) {
         let gate = self.receive_gate();
         if !gate.allowed {
             self.message = Some(format!("Parameter auslesen nicht möglich: {}", gate.reason_text()));
             return;
         }
-        let profile = self.param_profile();
+        let mut profile = self.param_profile();
+        if wait_ms > 0 {
+            profile.receive.first_byte_timeout_ms = wait_ms;
+        }
         let mut transport = self.transport(&profile, Purpose::ParamRead);
         let archive = ParameterArchive::new(&self.paths.root);
         self.param.error = None;

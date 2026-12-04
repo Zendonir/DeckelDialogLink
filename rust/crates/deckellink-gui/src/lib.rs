@@ -15,6 +15,7 @@ pub mod logic;
 pub mod run_app;
 pub mod sim_app;
 pub mod smoke;
+pub mod standby_app;
 pub mod theme;
 pub mod tool_app;
 pub mod tool_cam;

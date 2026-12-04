@@ -2,6 +2,28 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Rust 0.10.0-alpha.13] – 2026-12-04
+
+### Beobachtet an der FP2A (0.10.0-alpha.12)
+- **DNC extern läuft mit 2 s Pause sauber:** Inhaltsverzeichnis, Alles sichern, Löschen (`R CL%20` → `M OK`), Senden, Kopieren (%10 → %40) und Umbenennen (%30 → %50) jeweils mit Kontrolle durch Zurücklesen. Die Steuerung blieb nicht hängen.
+- **Makroprogramme** heißen `%%1` usw. und stehen im Inhaltsverzeichnis. Unterprogramme sind Teile der Programmdatei (`%10*1`, `%%1*1`). DNC lokal Auslesen mit `%*` liefert außerdem die P-Parameter `%PP`.
+- **Maschinenparameter** über Gerät 5: 23 von 23 Gruppen mit richtiger Prüfsumme.
+- **Werkzeugtabelle schreiben:** Die Steuerung überschreibt `%TT` nicht (`PRPPF 005`). Nach dem Löschen nahm sie die neue Tabelle an, zurückgelesen sah sie aber anders aus als gesendet.
+- Startet man an der CNC Einlesen oder eine Parameterausgabe, ohne dass DeckelLink wartet, meldet die Steuerung `8103 LSV2-Fehler`.
+
+### Neu (Rust)
+- **Automatisch empfangen (Empfangsbereitschaft):** Solange nichts anderes läuft, wartet DeckelLink im Hintergrund an der Schnittstelle. Im Kopf steht dann „● empfangsbereit“. Abschaltbar unter Einstellungen.
+  - **CNC gibt aus** (DNC lokal, Auslesen, auch mehrere Programme mit `!!` oder `%*`): Das Fenster „Empfang gestartet – Übertragung läuft“ zeigt die Bytes und hat einen Abbruch-Knopf. Danach kommt „Empfang abgeschlossen“ mit der Liste der Dateien, bei einem Abbruch die Meldung „Empfang abgebrochen“.
+  - **CNC will einlesen:** DeckelLink sendet nie ohne Bestätigung und antwortet daher „nicht bereit“ (`TDPPF`). Ein Fenster meldet „CNC fordert %10 an“ und bietet an, die neueste gespeicherte Fassung auf der Seite „Senden PC → CNC“ zu laden. Danach senden, bestätigen und an der CNC Einlesen erneut starten.
+  - **Parameterausgabe erkannt:** Kommen Daten mit anderen Schnittstelleneinstellungen an (Gerät 5, 4800 Baud), wartet DeckelLink, bis die Leitung ruhig ist. Danach ist es 3 Minuten mit dem Parameterprofil bereit, und ein Fenster bittet, die Ausgabe an der CNC neu zu starten. Start, Abschluss mit Prüfsummen („23 von 23 Gruppen in Ordnung“) und Abbruch werden gemeldet. Der erste Durchgang selbst ist nicht lesbar, weil Gerät 5 und 6 verschiedene Einstellungen haben.
+  - Jeder andere Auftrag gibt die Schnittstelle vorher frei. Ist der Port belegt oder fehlt er, versucht es DeckelLink nach 30 s erneut und meldet das nur einmal im Protokoll.
+- **Makroprogramme bei DNC extern:** `%%1` wird im Inhaltsverzeichnis angezeigt und lässt sich holen, sichern („Alles sichern“), vergleichen und im Verlauf ansehen. Senden, Kopieren, Umbenennen und Löschen von Makros bleiben gesperrt, bis das an der FP2A geprüft ist.
+
+### Korrigiert (Rust)
+- **Empfangene Dateien:** `%%1` wird als `Makro_1_…` gespeichert (bisher fälschlich `Programm_1_…`), `%PP` als `P-Parameter_…`.
+- **„Angekreuzte senden“:** Die Felder für die Programmnummer waren auf ein Zeichen zusammengedrückt. Sie sind jetzt breit, und ein eingetipptes `%60` wird als 60 verstanden.
+- **Werkzeugtabelle schreiben:** Weicht die zurückgelesene Tabelle ab, speichert DeckelLink gesendete und zurückgelesene Tabelle unter `backups/dnc_extern/` (`Werkzeugtabelle_gesendet_…`, `Werkzeugtabelle_zurueckgelesen_…`). Verglichen wird Werkzeug für Werkzeug (Nummer, R, L, Name). Formatiert die Steuerung nur anders, gilt das Schreiben als geprüft. Sonst steht im Ergebnis genau, was abweicht, z. B. „T2 fehlt in der Steuerung“.
+
 ## [Rust 0.10.0-alpha.12] – 2026-12-03
 
 ### Neu (Rust), Seite „CNC-Dateien“

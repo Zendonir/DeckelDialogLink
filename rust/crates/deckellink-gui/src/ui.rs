@@ -439,7 +439,52 @@ pub fn show(app: &mut DeckelApp, ui: &mut Ui) {
         },
     );
     dialogs(app, ui.ctx());
+    standby_notice(app, ui.ctx());
     crate::ui_extra::dropped_files(app, ui.ctx());
+}
+
+/// Message window of the readiness (start, end and abort of a transfer the CNC started).
+fn standby_notice(app: &mut DeckelApp, ctx: &egui::Context) {
+    if app.dialog.is_some() {
+        return;
+    }
+    let Some(notice) = app.standby.notice.clone() else { return };
+    let modal = egui::Modal::new(egui::Id::unique("deckellink-standby-notice")).show(ctx, |ui| {
+        ui.set_max_width(640.0);
+        dialog_title(ui, &notice.title);
+        let color = status_color(notice.kind);
+        for line in &notice.lines {
+            ui.label(RichText::new(line).size(15.0).color(color));
+        }
+        if notice.running {
+            ui.add_space(6.0);
+            let bytes = if app.standby.transfer { app.standby.bytes } else { app.param.received_bytes };
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new(format!("{} empfangen", format_bytes(bytes))).size(15.0));
+            });
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+            let (cancel, _) = dialog_keys(ui, "ABBRUCH", "", false, None);
+            if cancel {
+                app.push(Action::Cancel);
+            }
+        } else if let Some(name) = &notice.requested {
+            let (cancel, confirm) = dialog_keys(ui, "SCHLIESSEN", &format!("%{name} LADEN"), true, None);
+            if confirm {
+                app.push(Action::StandbyLoad(name.clone()));
+            } else if cancel {
+                app.push(Action::StandbyClose);
+            }
+        } else {
+            let (cancel, confirm) = dialog_keys(ui, "SCHLIESSEN", "OK", true, None);
+            if cancel || confirm {
+                app.push(Action::StandbyClose);
+            }
+        }
+    });
+    if modal.should_close() && !notice.running {
+        app.push(Action::StandbyClose);
+    }
 }
 
 fn menu_bar(app: &mut DeckelApp, ui: &mut Ui) {
@@ -563,7 +608,14 @@ fn connection_badge(app: &DeckelApp, ui: &mut Ui) {
     let (fill, title, detail) = if port.trim().is_empty() {
         (ORANGE, "KEINE SCHNITTSTELLE".to_string(), "unter 8 Einstellungen wählen".to_string())
     } else {
-        (Color32::from_rgb(0x2f, 0x6f, 0x3a), format!("SCHNITTSTELLE {port}"), app.profile.serial.frame())
+        let detail = if app.standby.transfer {
+            "● Empfang von der CNC läuft".to_string()
+        } else if app.standby.active() {
+            format!("{}  ● empfangsbereit", app.profile.serial.frame())
+        } else {
+            app.profile.serial.frame()
+        };
+        (Color32::from_rgb(0x2f, 0x6f, 0x3a), format!("SCHNITTSTELLE {port}"), detail)
     };
     egui::Frame::new().fill(fill).corner_radius(3.0).inner_margin(egui::Margin::symmetric(12, 6)).show(ui, |ui| {
         ui.set_width(crate::theme::BANNER_WIDTH - 24.0);
@@ -1381,6 +1433,21 @@ fn settings_page(app: &mut DeckelApp, ui: &mut Ui) {
         changed |= ui
             .checkbox(&mut app.config.show_safety_notice, "Sicherheitshinweis vor realen Übertragungen anzeigen")
             .changed();
+        changed |= ui
+            .checkbox(
+                &mut app.config.auto_receive,
+                "Automatisch empfangen: DeckelLink wartet im Hintergrund auf Ausgaben der CNC (DNC lokal, \
+                 Parameterausgabe) und meldet Start, Ende und Abbruch",
+            )
+            .changed();
+        ui.label(
+            RichText::new(
+                "Nur Empfangen läuft automatisch. Will die CNC einlesen, antwortet DeckelLink „nicht bereit“ und \
+                 bietet an, die Datei zum Senden zu laden – gesendet wird erst nach Bestätigung. Die Schnittstelle \
+                 ist dabei durch DeckelLink belegt.",
+            )
+            .color(DIM),
+        );
         changed |= ui
             .checkbox(
                 &mut app.config.raw_traffic_logging,

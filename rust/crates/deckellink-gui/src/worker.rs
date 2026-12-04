@@ -24,6 +24,8 @@ pub enum TaskKind {
     FormatDetect,
     Capture,
     Extern,
+    /// Readiness in the background (waits for an output of the CNC).
+    Standby,
 }
 
 impl TaskKind {
@@ -38,6 +40,7 @@ impl TaskKind {
             TaskKind::FormatDetect => "Datenformat mitlesen",
             TaskKind::Capture => "Mitschnitt",
             TaskKind::Extern => "DNC extern",
+            TaskKind::Standby => "Empfangsbereitschaft",
         }
     }
 }
@@ -66,6 +69,7 @@ pub enum Outcome {
     Format(Result<(usize, FormatGuess), UserFacingError>),
     Captured(Result<deckellink_core::debugcapture::DebugReport, UserFacingError>),
     Extern(Box<crate::extern_app::ExternOutcome>),
+    Standby(Box<crate::standby_app::StandbyResult>),
 }
 
 #[derive(Debug)]

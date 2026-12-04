@@ -146,10 +146,33 @@ impl ExternReport {
 /// Stores a backup (name, data) and returns the file written.
 pub type BackupStore<'a> = &'a mut dyn FnMut(&str, &[u8]) -> Result<String, String>;
 
-/// Check a program name for DNC extern (`10`, `TT`): letters and digits only, no machine
-/// parameters. German error text.
+/// Program number typed by the operator (`60`, `%60`) without the leading `%`.
+pub fn typed_program(input: &str) -> String {
+    input.trim().trim_start_matches('%').to_string()
+}
+
+/// `true` for a macro program: canonical name `%1`, identification `%%1` (observed at the FP2A
+/// on 2026-12-04 in the directory and in DNC lokal: `%%1   ( -D11-…-MAKRO BOHREN)`).
+pub fn is_macro(name: &str) -> bool {
+    name.trim().starts_with('%')
+}
+
+/// Check a canonical program name for DNC extern (`10`, `TT`, macro `%1`): letters and digits
+/// only, no machine parameters. Macro programs are only read (writing them is not verified).
+/// German error text.
 pub fn check_name(name: &str, program_only: bool) -> Result<(), String> {
-    let name = name.trim().trim_start_matches('%');
+    let name = name.trim();
+    if let Some(number) = name.strip_prefix('%') {
+        if number.is_empty() || !number.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("Makroprogramme werden als %%<Nummer> angegeben, z. B. %%1.".into());
+        }
+        if program_only {
+            return Err("Makroprogramme werden nur gelesen (holen, sichern, vergleichen). Senden, Kopieren, \
+                        Umbenennen und Löschen von Makros ist noch nicht an der FP2A geprüft."
+                .into());
+        }
+        return Ok(());
+    }
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric()) {
         return Err("Programmname nur aus Ziffern/Buchstaben, z. B. 10 oder TT.".into());
     }
@@ -181,7 +204,7 @@ impl IdentStyle {
 
     /// Identification of `name` in this spelling.
     pub fn format(self, name: &str) -> Vec<u8> {
-        let name = name.trim().trim_start_matches('%');
+        let name = name.trim();
         match self {
             IdentStyle::Plain => format!("%{name}"),
             IdentStyle::TwoSpaces => format!("  %{name}"),
@@ -239,7 +262,16 @@ pub fn directory_names(text: &[u8]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     for word in text.split(|c: char| c.is_whitespace() || c == '(' || c == ')') {
         let Some(rest) = word.strip_prefix('%') else { continue };
-        let name: String = rest.chars().take_while(char::is_ascii_alphanumeric).collect();
+        // macro programs: `%%1` → `%1`
+        let (macro_mark, rest) = match rest.strip_prefix('%') {
+            Some(r) => ("%", r),
+            None => ("", rest),
+        };
+        let digits: String = rest.chars().take_while(char::is_ascii_alphanumeric).collect();
+        if digits.is_empty() || (!macro_mark.is_empty() && !digits.bytes().all(|b| b.is_ascii_digit())) {
+            continue;
+        }
+        let name = format!("{macro_mark}{digits}");
         if !name.is_empty() && !names.contains(&name) {
             names.push(name);
         }
@@ -568,10 +600,37 @@ fn replace_tools(
     }
     log("Kontrolle: %TT zurücklesen".into());
     let back = fetch(link, c, tt, log)?;
-    let report = if back.end == DncEnd::Finished && same_content(&back.data, data) {
+    let report = if back.end != DncEnd::Finished {
+        ExternReport::fail(format!(
+            "Werkzeugtabelle geschrieben, Kontrolle nicht möglich ({}) – an der Steuerung prüfen.",
+            end_text(&back.end)
+        ))
+    } else if same_content(&back.data, data) {
         ExternReport::ok("Werkzeugtabelle geschrieben und geprüft.")
     } else {
-        ExternReport::fail("Werkzeugtabelle geschrieben, aber zurückgelesen nicht identisch – an der Steuerung prüfen.")
+        // keep both files for the comparison by the operator
+        let kept = [("TT_gesendet", data), ("TT_zurueckgelesen", back.data.as_slice())]
+            .into_iter()
+            .filter_map(|(label, bytes)| store(label, bytes).ok())
+            .collect::<Vec<_>>();
+        for file in &kept {
+            log(format!("Zum Vergleich gespeichert: {file}"));
+        }
+        let differences = crate::toolsync::table_differences(data, &back.data);
+        if differences.is_empty() {
+            ExternReport::ok(
+                "Werkzeugtabelle geschrieben und geprüft (alle Werkzeugwerte gleich; die Steuerung hat die Zeilen \
+                 anders formatiert).",
+            )
+        } else {
+            for line in &differences {
+                log(format!("Abweichung: {line}"));
+            }
+            ExternReport::fail(format!(
+                "Werkzeugtabelle geschrieben, aber zurückgelesen anders: {} – an der Steuerung prüfen.",
+                differences.join("; ")
+            ))
+        }
     };
     Ok(if has_old { report.with_backup(&file) } else { report })
 }
@@ -1014,6 +1073,12 @@ mod tests {
         assert_eq!(r.files[0].1, program("10"));
         assert!(!ExternJob::BackupAll.writes());
         assert!(!c.from_pc.iter().any(|m| m.starts_with("PRPP") || m.starts_with("R CL")));
+        // macro programs (%%1) are listed in the directory and saved too
+        let mut c = machine(&[("10", program("10")), ("%1", b"%%1\r\n?\r\n0000\r\n".to_vec())]);
+        let mut backups = Vec::new();
+        let r = run(&mut c, ExternJob::BackupAll, &mut backups);
+        assert!(backups.contains(&"%1".to_string()), "{r:?} {backups:?}");
+        assert!(c.from_pc.iter().any(|m| m == "PTPP%%1"), "{:?}", c.from_pc);
         // a program that cannot be fetched is reported, the rest is saved
         let mut c = machine(&[("10", program("10"))]);
         c.ident_ok = Some(|id: &[u8]| !id.windows(2).any(|w| w == b"10"));
@@ -1059,10 +1124,19 @@ mod tests {
         assert!(check_name("TT", true).is_err());
         assert!(check_name("MPG", false).unwrap_err().contains("Maschinenparameter"));
         assert!(check_name("1 0", false).is_err());
-        assert_eq!(ident("%10"), b"%10");
+        // macro programs (observed at the FP2A: `%%1   ( -D11-000050-____F_-10.10.27-MAKRO BOHREN)`)
+        assert!(check_name("%1", false).is_ok());
+        assert!(check_name("%1", true).unwrap_err().contains("Makro"));
+        assert!(check_name("%T", false).is_err());
+        assert_eq!(typed_program(" %60 "), "60");
+        assert!(is_macro("%1") && !is_macro("10"));
+        assert_eq!(IdentStyle::Plain.format("%1"), b"%%1".to_vec());
+        let dir = b"%10   ( -D11-000058-__E___-12.12.27-Bohrplatte)\r\n%%1   ( -D11-000050-____F_-10.10.27-MAKRO BOHREN)\r\n\r\n";
+        assert_eq!(directory_names(dir), vec!["10".to_string(), "%1".to_string()]);
+        assert_eq!(ident("10"), b"%10");
         assert_eq!(IdentStyle::TwoSpaces.format("10"), b"  %10");
-        assert_eq!(IdentStyle::Padded.format("%10"), b"%10   ");
-        assert_eq!(IdentStyle::Bare.format("%10"), b"10");
+        assert_eq!(IdentStyle::Padded.format("10"), b"%10   ");
+        assert_eq!(IdentStyle::Bare.format("10"), b"10");
         assert_eq!(IdentStyle::Padded.label(), "„PTPP%10   “");
         assert!(same_content(b"\r\n%10\r\n?\r\n\x04", b"%10\r\n?\r\n"));
         let mut c = machine(&[("10", program("10"))]);

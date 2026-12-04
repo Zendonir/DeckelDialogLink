@@ -159,6 +159,9 @@ pub struct AppConfig {
     pub show_safety_notice: bool,
     pub log_level: String,
     pub raw_traffic_logging: bool,
+    /// Rust interface: ready in the background to receive what the operator outputs at the
+    /// CNC (only receiving; sending always needs a confirmation).
+    pub auto_receive: bool,
     pub terminal_history_lines: u64,
     pub last_open_dir: String,
     pub recent_files: Vec<String>,
@@ -185,6 +188,7 @@ impl Default for AppConfig {
             show_safety_notice: true,
             log_level: "INFO".into(),
             raw_traffic_logging: false,
+            auto_receive: true,
             terminal_history_lines: 2000,
             last_open_dir: String::new(),
             recent_files: Vec::new(),
@@ -241,7 +245,7 @@ impl AppConfig {
                         },
                     }
                 }
-                "simulation_mode" | "show_safety_notice" | "raw_traffic_logging" => {
+                "simulation_mode" | "show_safety_notice" | "raw_traffic_logging" | "auto_receive" => {
                     let Some(flag) = value.as_bool() else {
                         warnings.push(format!("Ungültiger Wert für {key}: {value}"));
                         continue;
@@ -249,6 +253,7 @@ impl AppConfig {
                     match key.as_str() {
                         "simulation_mode" => config.simulation_mode = flag,
                         "show_safety_notice" => config.show_safety_notice = flag,
+                        "auto_receive" => config.auto_receive = flag,
                         _ => config.raw_traffic_logging = flag,
                     }
                 }
@@ -301,6 +306,7 @@ impl AppConfig {
             "show_safety_notice": self.show_safety_notice,
             "log_level": self.log_level,
             "raw_traffic_logging": self.raw_traffic_logging,
+            "auto_receive": self.auto_receive,
             "terminal_history_lines": self.terminal_history_lines,
             "last_open_dir": self.last_open_dir,
             "recent_files": self.recent_files,
@@ -398,16 +404,22 @@ pub fn derive_stem(data: &[u8], pattern: &str, when: &DateTime<FixedOffset>) -> 
         }
     }
     let stamp = when.format("%Y%m%d_%H%M%S");
-    match crate::nc::d11::program_names(data).first().map(|n| sanitize_stem(n, "")) {
-        Some(name) if !name.is_empty() => format!("{}_{stamp}", d11_label(&name)),
+    match crate::nc::d11::program_names(data).first().map(|n| sanitize_stem(&d11_label(n), "")) {
+        Some(label) if !label.is_empty() => format!("{label}_{stamp}"),
         _ => format!("RECEIVED_{stamp}"),
     }
 }
 
 /// Readable file name part for a DIALOG 11 head name (`10` → `Programm_10`, `TT` →
-/// `Werkzeugtabelle`).
+/// `Werkzeugtabelle`, macro `%1` → `Makro_1`, `PP` → `P-Parameter`).
 pub fn d11_label(name: &str) -> String {
-    if name.bytes().all(|b| b.is_ascii_digit()) {
+    if let Some(number) = name.strip_prefix('%').filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+        format!("Makro_{number}")
+    } else if name == "PP" {
+        "P-Parameter".into()
+    } else if let Some(rest) = name.strip_prefix("TT_") {
+        format!("Werkzeugtabelle_{rest}")
+    } else if name.bytes().all(|b| b.is_ascii_digit()) {
         format!("Programm_{name}")
     } else if name == "TT" {
         "Werkzeugtabelle".into()
@@ -632,5 +644,13 @@ mod tests {
         let paths = AppPaths::resolve(Some(Path::new("/x")));
         assert_eq!(paths.config, PathBuf::from("/x/config"));
         assert_eq!(paths.logs, PathBuf::from("/x/logs"));
+    }
+
+    #[test]
+    fn labels_for_macros_and_p_parameters() {
+        assert_eq!(d11_label("%1"), "Makro_1");
+        assert_eq!(d11_label("PP"), "P-Parameter");
+        assert_eq!(d11_label("TT_gesendet"), "Werkzeugtabelle_gesendet");
+        assert_eq!(d11_label("10"), "Programm_10");
     }
 }

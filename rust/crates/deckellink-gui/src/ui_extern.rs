@@ -429,14 +429,13 @@ pub fn dialog(app: &mut DeckelApp, ui: &mut Ui) {
                 );
             }
             ExternDialog::SendMany { items } => {
-                egui::Grid::new("send-many").num_columns(3).spacing([12.0, 4.0]).show(ui, |ui| {
+                egui::Grid::new("send-many").num_columns(4).spacing([12.0, 4.0]).show(ui, |ui| {
                     for (path, to) in items.iter_mut() {
                         let file = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         ui.label(RichText::new(file).monospace());
-                        ui.horizontal(|ui| {
-                            ui.label("als %");
-                            ui.add(egui::TextEdit::singleline(to).desired_width(70.0));
-                        });
+                        ui.label("als %");
+                        // fixed size: inside the grid a desired width alone was squeezed to one character
+                        ui.add_sized([110.0, 26.0], egui::TextEdit::singleline(to));
                         if existing.iter().any(|n| n == to.as_str()) {
                             ui.label(RichText::new("gibt es schon – wird nicht überschrieben").color(ORANGE));
                         } else {

@@ -114,6 +114,51 @@ pub fn parse_table(file: &[u8]) -> Vec<MeasuredTool> {
     out
 }
 
+/// Differences of the tool values between the `%TT` that was sent and the one read back
+/// (number, R, L, name; formatting is ignored). Empty = same values. German text per tool.
+pub fn table_differences(sent: &[u8], back: &[u8]) -> Vec<String> {
+    let sent = parse_table(sent);
+    let back = parse_table(back);
+    let mut numbers: Vec<i64> = sent.iter().chain(back.iter()).map(|t| t.number).collect();
+    numbers.sort_unstable();
+    numbers.dedup();
+    let value = |v: Option<f64>| v.map_or_else(|| "–".to_string(), fmt_number);
+    let mut out = Vec::new();
+    for number in numbers {
+        let s = sent.iter().find(|t| t.number == number);
+        let b = back.iter().find(|t| t.number == number);
+        match (s, b) {
+            (Some(s), Some(b)) => {
+                let mut diff = Vec::new();
+                let changed = |x: Option<f64>, y: Option<f64>| match (x, y) {
+                    (Some(x), Some(y)) => differs(x, y),
+                    (x, y) => x.is_some() != y.is_some(),
+                };
+                if changed(s.length, b.length) {
+                    diff.push(format!("L gesendet {}, Steuerung {}", value(s.length), value(b.length)));
+                }
+                if changed(s.radius, b.radius) {
+                    diff.push(format!("R gesendet {}, Steuerung {}", value(s.radius), value(b.radius)));
+                }
+                if s.name != b.name {
+                    diff.push(format!(
+                        "Name gesendet „{}“, Steuerung „{}“",
+                        s.name.clone().unwrap_or_default(),
+                        b.name.clone().unwrap_or_default()
+                    ));
+                }
+                if !diff.is_empty() {
+                    out.push(format!("T{number}: {}", diff.join(", ")));
+                }
+            }
+            (Some(_), None) => out.push(format!("T{number} fehlt in der Steuerung")),
+            (None, Some(_)) => out.push(format!("T{number} zusätzlich in der Steuerung")),
+            (None, None) => {}
+        }
+    }
+    out
+}
+
 /// Tool number of a line `TT<n> …`.
 fn line_number(line: &str) -> Option<i64> {
     let rest = line.trim_start().strip_prefix("TT")?;
@@ -267,5 +312,18 @@ mod tests {
         let file = merged_file(None, &same, &ToolExportTemplate::default()).unwrap();
         assert!(file.starts_with(b"%TT\r\nTT1 I/M:M R4 L160 S0 (3D Taster)\r\n?\r\n"));
         assert!(merged_file(None, &[], &ToolExportTemplate::default()).is_err());
+    }
+
+    #[test]
+    fn table_differences_ignore_formatting() {
+        let sent = b"%TT\r\nTT1 R4 L160 (3D Taster)\r\nTT2 R2 L90 (Bohrer)\r\n?\r\n0000\r\n";
+        let same = b"\r\n\r\n%TT\r\nTT1 I/M:M R4.000 L160 S0 (3D Taster) \r\nTT2 I/M:M R2 L90 S0 (Bohrer) \r\n?\r\n0819\r\n\x04";
+        assert!(table_differences(sent, same).is_empty());
+        let other = b"%TT\r\nTT1 I/M:M R4 L161 S0 (3D Taster) \r\nTT3 R1 L1\r\n?\r\n";
+        let diff = table_differences(sent, other);
+        assert_eq!(diff.len(), 3, "{diff:?}");
+        assert!(diff[0].starts_with("T1: L gesendet 160, Steuerung 161"));
+        assert_eq!(diff[1], "T2 fehlt in der Steuerung");
+        assert_eq!(diff[2], "T3 zusätzlich in der Steuerung");
     }
 }

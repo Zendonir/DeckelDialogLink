@@ -634,6 +634,11 @@ pub(crate) mod tests {
             cnc
         }
 
+        /// Bytes that are no LSV2 (e.g. a parameter output with other port settings).
+        pub(crate) fn noise(&mut self, bytes: &[u8]) {
+            self.out.extend(bytes.iter().copied());
+        }
+
         pub(crate) fn then(&mut self, request: &[u8], blocks: &[&[u8]]) {
             self.next.push_back((request.to_vec(), blocks.iter().map(|b| b.to_vec()).collect()));
         }
@@ -649,7 +654,8 @@ pub(crate) mod tests {
 
         fn name_of(message: &[u8]) -> String {
             let text = String::from_utf8_lossy(message.get(CODE_LEN..).unwrap_or_default()).into_owned();
-            text.trim().trim_start_matches('%').to_string()
+            let text = text.trim();
+            text.strip_prefix('%').unwrap_or(text).to_string()
         }
 
         /// Answer of a CNC with a program memory; `false` = not a memory job.
