@@ -12,6 +12,7 @@ pub mod debug_tests;
 pub mod extern_app;
 pub mod lib_app;
 pub mod logic;
+pub mod net_app;
 pub mod run_app;
 pub mod sim_app;
 pub mod smoke;

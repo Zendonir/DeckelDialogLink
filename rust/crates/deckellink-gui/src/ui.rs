@@ -1433,6 +1433,34 @@ fn settings_page(app: &mut DeckelApp, ui: &mut Ui) {
         changed |= ui
             .checkbox(&mut app.config.show_safety_notice, "Sicherheitshinweis vor realen Übertragungen anzeigen")
             .changed();
+        ui.horizontal(|ui| {
+            ui.label("Netzwerkordner:");
+            changed |= ui
+                .add(
+                    egui::TextEdit::singleline(&mut app.config.network_dir)
+                        .desired_width(360.0)
+                        .hint_text("z. B. \\\\server\\cnc oder N:\\CNC"),
+                )
+                .lost_focus();
+            if ui.button("Ordner …").clicked() {
+                if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                    app.config.network_dir = dir.display().to_string();
+                    changed = true;
+                }
+            }
+        });
+        if changed {
+            // the network tab follows the setting
+            app.ext.net.dir = None;
+            app.ext.net.files.clear();
+        }
+        ui.label(
+            RichText::new(
+                "DeckelLink arbeitet lokal. Der Netzwerkordner erscheint auf der Seite „CNC-Dateien“ rechts als Reiter \
+                 „Netzwerk“; Dateien werden nur auf Knopfdruck hin- und herkopiert, nie überschrieben.",
+            )
+            .color(DIM),
+        );
         changed |= ui
             .checkbox(
                 &mut app.config.auto_receive,

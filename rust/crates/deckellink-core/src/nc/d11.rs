@@ -16,6 +16,53 @@ pub fn head_name(line: &[u8]) -> Option<&[u8]> {
     rest.get(..end).filter(|name| !name.is_empty())
 }
 
+/// What the control writes into the head comment of a program, e.g.
+/// `%10   ( -D11-0000D8-__E___-12.12.27-Bohrplatte)` (observed at the FP2A on 2026-12-04;
+/// meaning of the flags field unknown).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HeadInfo {
+    /// Program name (`10`, macro `%1`, `TT`).
+    pub name: String,
+    /// Size field (hexadecimal in the head), if present.
+    pub size: Option<u32>,
+    /// Flags field as written (`__E___`), empty if none.
+    pub flags: String,
+    /// Date as written by the control (`12.12.27`), empty if none.
+    pub date: String,
+    /// Comment of the operator (`Bohrplatte`), empty if none.
+    pub comment: String,
+}
+
+/// Head information of a main head line (`%10 …`, `%%1 …`, not `%10*T`); `None` otherwise.
+pub fn head_info(line: &[u8]) -> Option<HeadInfo> {
+    let line = String::from_utf8_lossy(line);
+    let line = line.trim_end();
+    let name = String::from_utf8_lossy(head_name(line.as_bytes())?).into_owned();
+    let after = line.get(1 + name.len()..).unwrap_or_default();
+    if after.starts_with('*') {
+        return None;
+    }
+    let mut info = HeadInfo { name, ..HeadInfo::default() };
+    let (Some(open), Some(close)) = (after.find('('), after.rfind(')')) else { return Some(info) };
+    let inner = after.get(open + 1..close).unwrap_or_default();
+    let parts: Vec<&str> = inner.splitn(6, '-').collect();
+    match parts.as_slice() {
+        [_, _, size, flags, date, comment] => {
+            info.size = u32::from_str_radix(size.trim(), 16).ok();
+            info.flags = flags.trim().to_string();
+            info.date = date.trim().to_string();
+            info.comment = comment.trim().to_string();
+        }
+        _ => info.comment = inner.trim().to_string(),
+    }
+    Some(info)
+}
+
+/// Head information of every main head in `data` (file or directory of the control).
+pub fn head_infos(data: &[u8]) -> Vec<HeadInfo> {
+    lines(data).iter().filter_map(|l| head_info(l)).collect()
+}
+
 /// Program name requested by the CNC in `TDPP`/`RDPP`: the identification without spaces
 /// and without the leading `%` (`  %99` → `99`).
 pub fn requested_name(ident: &str) -> Option<String> {
@@ -154,5 +201,23 @@ mod tests {
         assert!(renumber(P10, "11", "99").unwrap_err().contains("Kein Programmkopf"));
         assert!(renumber(b"%10\r\nN10\r\n", "10", "99").is_err());
         assert_eq!(renumber(P10, "10", "10").unwrap().data, P10);
+    }
+
+    #[test]
+    fn head_comments_are_read() {
+        let info = head_info(b"%10   ( -D11-0000D8-__E___-12.12.27-Bohrplatte)\r\n").unwrap();
+        assert_eq!(info.name, "10");
+        assert_eq!(info.size, Some(0xD8));
+        assert_eq!(info.flags, "__E___");
+        assert_eq!(info.date, "12.12.27");
+        assert_eq!(info.comment, "Bohrplatte");
+        let macro_head = head_info(b"%%1   ( -D11-000050-____F_-10.10.27-MAKRO BOHREN-2)").unwrap();
+        assert_eq!((macro_head.name.as_str(), macro_head.comment.as_str()), ("%1", "MAKRO BOHREN-2"));
+        let plain = head_info(b"%20   ( -D11-000028- - - )").unwrap();
+        assert_eq!((plain.comment.as_str(), plain.date.as_str()), ("", ""));
+        assert!(head_info(b"%10*T   ( - -000080- - - )").is_none());
+        assert_eq!(head_info(b"%PP").unwrap().comment, "");
+        let dir = b"%10   ( -D11-0000D8-__E___-12.12.27-Bohrplatte)\r\n%10*1   ( - -000018- - - )\r\n%20\r\n";
+        assert_eq!(head_infos(dir).iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), vec!["10", "20"]);
     }
 }

@@ -17,6 +17,12 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
   - **CNC will einlesen:** DeckelLink sendet nie ohne Bestätigung und antwortet daher „nicht bereit“ (`TDPPF`). Ein Fenster meldet „CNC fordert %10 an“ und bietet an, die neueste gespeicherte Fassung auf der Seite „Senden PC → CNC“ zu laden. Danach senden, bestätigen und an der CNC Einlesen erneut starten.
   - **Parameterausgabe erkannt:** Kommen Daten mit anderen Schnittstelleneinstellungen an (Gerät 5, 4800 Baud), wartet DeckelLink, bis die Leitung ruhig ist. Danach ist es 3 Minuten mit dem Parameterprofil bereit, und ein Fenster bittet, die Ausgabe an der CNC neu zu starten. Start, Abschluss mit Prüfsummen („23 von 23 Gruppen in Ordnung“) und Abbruch werden gemeldet. Der erste Durchgang selbst ist nicht lesbar, weil Gerät 5 und 6 verschiedene Einstellungen haben.
   - Jeder andere Auftrag gibt die Schnittstelle vorher frei. Ist der Port belegt oder fehlt er, versucht es DeckelLink nach 30 s erneut und meldet das nur einmal im Protokoll.
+- **Kommentare anzeigen:** Den Kommentar, den man an der Steuerung im Programmkopf einträgt, zeigt DeckelLink jetzt an. Beispiel: `%10   ( -D11-0000D8-__E___-12.12.27-Bohrplatte)` erscheint links als „%10  Bohrplatte  12.12.27“ statt „Programm 10“. Fährt man mit der Maus darüber, sieht man Kommentar, Datum, Größe und Kennzeichen. Rechts in den PC- und Netzwerk-Listen steht der Kommentar aus dem Dateikopf.
+- **Netzwerkordner:** Unter Einstellungen lässt sich ein Netzwerkordner festlegen, z. B. `\\server\cnc` oder `N:\CNC`. DeckelLink arbeitet weiter lokal. Auf der Seite „CNC-Dateien“ gibt es rechts den Reiter „Netzwerk“, darüber werden Dateien kopiert:
+  - in beide Richtungen: „→ Angekreuzte ins Netzwerk“, „→ Ganzen Ordner ins Netzwerk“ (als Unterordner, z. B. eine Komplettsicherung), „← Angekreuzte auf den PC“ und „← Alle auf den PC“;
+  - es wird nie etwas überschrieben: Gleiche Dateien werden übersprungen, geänderte bekommen einen neuen Namen (`_001`);
+  - Auflisten und Kopieren laufen im Hintergrund, ein nicht erreichbares Netzlaufwerk blockiert die Oberfläche nicht;
+  - an die Steuerung wird nur von lokalen Dateien gesendet.
 - **Makroprogramme bei DNC extern:** `%%1` wird im Inhaltsverzeichnis angezeigt und lässt sich holen, sichern („Alles sichern“), vergleichen und im Verlauf ansehen. Senden, Kopieren, Umbenennen und Löschen von Makros bleiben gesperrt, bis das an der FP2A geprüft ist.
 
 ### Korrigiert (Rust)

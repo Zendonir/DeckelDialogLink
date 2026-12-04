@@ -8,6 +8,7 @@ use deckellink_core::transfer::dnc_extern::{IdentChoice, IdentStyle, DEFAULT_PAU
 
 use crate::app::{Action, DeckelApp};
 use crate::extern_app::{version_label, CompareState, ExternAction, ExternDialog};
+use crate::net_app::NetAction;
 use crate::theme::{message, screen_box, screen_key, Tone, CYAN, DIM, GREEN, ORANGE, RED, TEXT, YELLOW};
 
 fn act(app: &mut DeckelApp, action: ExternAction) {
@@ -231,10 +232,20 @@ fn cnc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
                 let selected = app.ext.selected_cnc.as_deref() == Some(name.as_str());
                 let icon = if name == "TT" { "🔧" } else { "📄" };
                 let badge = app.ext.compare.get(&name).map(|s| format!("   [{}]", s.label())).unwrap_or_default();
-                let text = RichText::new(format!("{icon}  %{name}   {}{badge}", label_of(&name)))
+                let info = app.ext.cnc_info.get(&name).cloned().unwrap_or_default();
+                let title = if info.comment.is_empty() { label_of(&name) } else { info.comment.clone() };
+                let date = if info.date.is_empty() { String::new() } else { format!("   {}", info.date) };
+                let text = RichText::new(format!("{icon}  %{name}   {title}{date}{badge}"))
                     .monospace()
                     .color(compare_color(app.ext.compare.get(&name).copied()));
-                let row = ui.selectable_label(selected, text);
+                let row = ui.selectable_label(selected, text).on_hover_text(format!(
+                    "{}\nKommentar: {}\nDatum: {}\nGröße (Kopf): {}\nKennzeichen: {}",
+                    label_of(&name),
+                    if info.comment.is_empty() { "–" } else { info.comment.as_str() },
+                    if info.date.is_empty() { "–" } else { info.date.as_str() },
+                    info.size.map_or_else(|| "–".to_string(), |n| format!("{n} Bytes")),
+                    if info.flags.trim_matches('_').is_empty() { "–" } else { info.flags.as_str() },
+                ));
                 if row.clicked() {
                     act(app, ExternAction::SelectCnc(name.clone()));
                 }
@@ -311,7 +322,26 @@ fn cnc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
     });
 }
 
+fn net(app: &mut DeckelApp, action: NetAction) {
+    act(app, ExternAction::Net(action));
+}
+
 fn pc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
+    ui.horizontal(|ui| {
+        if ui.selectable_label(!app.ext.net.show, RichText::new("  PC (lokal)  ").strong()).clicked() {
+            net(app, NetAction::Show(false));
+        }
+        if ui.selectable_label(app.ext.net.show, RichText::new("  Netzwerk  ").strong()).clicked() {
+            net(app, NetAction::Show(true));
+        }
+    });
+    if let Some((ok, text)) = app.ext.net.status.clone() {
+        ui.label(RichText::new(text).color(if ok { GREEN } else { RED }));
+    }
+    if app.ext.net.show {
+        net_panel(app, ui);
+        return;
+    }
     screen_box(ui, "PC", |ui| {
         ui.label(RichText::new(app.pc_dir().display().to_string()).monospace().color(DIM));
         ui.horizontal_wrapped(|ui| {
@@ -332,6 +362,8 @@ fn pc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
             for file in app.ext.pc_files.clone() {
                 let selected = app.ext.selected_pc.as_ref() == Some(&file.path);
                 let program = file.program.as_ref().map(|p| format!("  %{p}")).unwrap_or_default();
+                let program =
+                    if file.comment.is_empty() { program } else { format!("{program}  „{}“", file.comment) };
                 let state = file.program.as_ref().and_then(|p| app.ext.compare.get(p).copied());
                 let badge = state.map(|s| format!("   [{}]", s.label())).unwrap_or_default();
                 let text =
@@ -389,6 +421,101 @@ fn pc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {
                 }
             }
         });
+        let has_net = app.net_dir().is_some();
+        let free = has_net && !app.ext.net.busy;
+        ui.horizontal_wrapped(|ui| {
+            let marked = app.ext.marked.len();
+            if ui
+                .add_enabled(free && marked > 0, screen_key(&format!("→ Angekreuzte ins Netzwerk ({marked})")))
+                .clicked()
+            {
+                net(app, NetAction::Upload { all: false });
+            }
+            let folder = app.pc_dir().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if ui
+                .add_enabled(free, screen_key("→ Ganzen Ordner ins Netzwerk"))
+                .on_hover_text(format!("Alle Dateien dieses Ordners in den Netzwerkordner, Unterordner „{folder}“"))
+                .clicked()
+            {
+                net(app, NetAction::Upload { all: true });
+            }
+            if !has_net {
+                ui.label(RichText::new("Netzwerkordner unter Einstellungen festlegen.").color(DIM));
+            }
+        });
+    });
+}
+
+fn net_panel(app: &mut DeckelApp, ui: &mut Ui) {
+    screen_box(ui, "NETZWERK", |ui| {
+        let dir = app.net_dir();
+        ui.label(
+            RichText::new(
+                dir.as_ref().map_or_else(|| "(kein Netzwerkordner eingestellt)".into(), |d| d.display().to_string()),
+            )
+            .monospace()
+            .color(DIM),
+        );
+        ui.horizontal_wrapped(|ui| {
+            if ui.add(screen_key("Ordner …")).clicked() {
+                let mut picker = rfd::FileDialog::new();
+                if let Some(d) = &dir {
+                    picker = picker.set_directory(d);
+                }
+                if let Some(d) = picker.pick_folder() {
+                    net(app, NetAction::SetDir(d));
+                }
+            }
+            if ui.add_enabled(dir.is_some(), screen_key("⟳")).clicked() {
+                net(app, NetAction::Refresh);
+            }
+            if app.ext.net.busy {
+                ui.spinner();
+            }
+        });
+        ui.separator();
+        ScrollArea::vertical().id_salt("ext-net").max_height(380.0).show(ui, |ui| {
+            if app.ext.net.files.is_empty() {
+                ui.label(RichText::new("Keine NC-Dateien in diesem Ordner.").color(DIM));
+            }
+            for file in app.ext.net.files.clone() {
+                let program = file.program.as_ref().map(|p| format!("  %{p}")).unwrap_or_default();
+                let comment = if file.comment.is_empty() { String::new() } else { format!("  „{}“", file.comment) };
+                ui.horizontal(|ui| {
+                    let mut marked = app.ext.net.marked.contains(&file.path);
+                    if ui.checkbox(&mut marked, "").changed() {
+                        net(app, NetAction::ToggleMark(file.path.clone()));
+                    }
+                    ui.label(
+                        RichText::new(format!(
+                            "🗎  {}{program}{comment}   {} B   {}",
+                            file.name, file.size, file.modified
+                        ))
+                        .monospace(),
+                    );
+                });
+            }
+        });
+        ui.separator();
+        let free = dir.is_some() && !app.ext.net.busy;
+        ui.horizontal_wrapped(|ui| {
+            let marked = app.ext.net.marked.len();
+            if ui.add_enabled(free && marked > 0, screen_key(&format!("← Angekreuzte auf den PC ({marked})"))).clicked()
+            {
+                net(app, NetAction::Download { all: false });
+            }
+            if ui.add_enabled(free && !app.ext.net.files.is_empty(), screen_key("← Alle auf den PC")).clicked() {
+                net(app, NetAction::Download { all: true });
+            }
+        });
+        ui.label(
+            RichText::new(format!(
+                "Ziel auf dem PC: {}. Vorhandene Dateien werden nie überschrieben: gleiche werden übersprungen, \
+                 geänderte bekommen einen neuen Namen. Zum Senden an die Steuerung die Datei zuerst auf den PC holen.",
+                app.pc_dir().display()
+            ))
+            .color(DIM),
+        );
     });
 }
 

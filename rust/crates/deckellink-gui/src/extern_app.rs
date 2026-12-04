@@ -36,6 +36,8 @@ pub struct PcFile {
     pub modified: String,
     /// Program name from the DIALOG 11 head (`10`, `TT`), if any.
     pub program: Option<String>,
+    /// Comment in the program head (`Bohrplatte`), empty if none.
+    pub comment: String,
 }
 
 /// Confirmation of a job that changes the control.
@@ -165,12 +167,18 @@ pub struct ExternState {
     pub marked: Vec<PathBuf>,
     /// Version history shown below the lists.
     pub history: Option<HistoryView>,
+    /// Head information of the programs in the control (comment, date) from the directory.
+    pub cnc_info: BTreeMap<String, deckellink_core::nc::d11::HeadInfo>,
+    /// Network folder (right side, second tab).
+    pub net: crate::net_app::NetView,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExternAction {
     /// Read the directory of the control.
     Refresh,
+    /// Network folder tab.
+    Net(crate::net_app::NetAction),
     SelectCnc(String),
     SelectPc(PathBuf),
     /// Fetch a program into the PC folder and show it.
@@ -333,7 +341,7 @@ pub fn suggested_number(path: &Path, data: &[u8]) -> String {
     stem.split(|c: char| !c.is_ascii_digit()).find(|s| !s.is_empty()).unwrap_or_default().to_string()
 }
 
-fn list_pc(dir: &Path) -> Vec<PcFile> {
+pub fn list_pc(dir: &Path) -> Vec<PcFile> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut files: Vec<PcFile> = entries
         .filter_map(Result::ok)
@@ -357,7 +365,12 @@ fn list_pc(dir: &Path) -> Vec<PcFile> {
                     .and_then(|m| m.modified().ok())
                     .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%d.%m.%Y %H:%M").to_string())
                     .unwrap_or_default(),
-                program: head.and_then(|h| deckellink_core::nc::d11::program_names(&h).first().cloned()),
+                program: head.as_ref().and_then(|h| deckellink_core::nc::d11::program_names(h).first().cloned()),
+                comment: head
+                    .as_ref()
+                    .and_then(|h| deckellink_core::nc::d11::head_infos(h).into_iter().next())
+                    .map(|i| i.comment)
+                    .unwrap_or_default(),
                 path,
             }
         })
@@ -409,6 +422,7 @@ impl DeckelApp {
                 }
             }
             ExternAction::CloseHistory => self.ext.history = None,
+            ExternAction::Net(action) => self.handle_net(action),
             ExternAction::Structure(name) => match check_name(&name, false) {
                 Ok(()) => self.extern_run(ExternJob::Structure(name), JobPurpose::Files),
                 Err(err) => self.ext.status = Some((false, err)),
@@ -652,6 +666,8 @@ impl DeckelApp {
         }
         self.ext.raw_directory = readable(&out.data);
         self.ext.cnc = directory_names(&out.data);
+        self.ext.cnc_info =
+            deckellink_core::nc::d11::head_infos(&out.data).into_iter().map(|i| (i.name.clone(), i)).collect();
         self.ext.cnc_loaded = true;
         if self.ext.selected_cnc.as_ref().is_some_and(|s| !self.ext.cnc.contains(s)) {
             self.ext.selected_cnc = None;

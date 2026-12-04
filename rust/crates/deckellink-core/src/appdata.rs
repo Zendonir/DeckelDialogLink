@@ -162,6 +162,9 @@ pub struct AppConfig {
     /// Rust interface: ready in the background to receive what the operator outputs at the
     /// CNC (only receiving; sending always needs a confirmation).
     pub auto_receive: bool,
+    /// Rust interface: network folder for exchanging files ("" = none). DeckelLink keeps
+    /// working locally; files are only copied to and from it on request.
+    pub network_dir: String,
     pub terminal_history_lines: u64,
     pub last_open_dir: String,
     pub recent_files: Vec<String>,
@@ -189,6 +192,7 @@ impl Default for AppConfig {
             log_level: "INFO".into(),
             raw_traffic_logging: false,
             auto_receive: true,
+            network_dir: String::new(),
             terminal_history_lines: 2000,
             last_open_dir: String::new(),
             recent_files: Vec::new(),
@@ -223,6 +227,7 @@ impl AppConfig {
                 | "last_open_dir"
                 | "simulation_replay_file"
                 | "ui_theme"
+                | "network_dir"
                 | "connection_kind" => {
                     let Some(text) = value.as_str() else {
                         warnings.push(format!("Ungültiger Wert für {key}: {value}"));
@@ -239,6 +244,7 @@ impl AppConfig {
                         "last_open_dir" => config.last_open_dir = text,
                         "simulation_replay_file" => config.simulation_replay_file = text,
                         "ui_theme" => config.ui_theme = text,
+                        "network_dir" => config.network_dir = text,
                         _ => match ConnectionKind::parse(&text) {
                             Some(kind) => config.connection_kind = kind,
                             None => warnings.push(format!("Unbekannte Verbindungsart '{text}'")),
@@ -307,6 +313,7 @@ impl AppConfig {
             "log_level": self.log_level,
             "raw_traffic_logging": self.raw_traffic_logging,
             "auto_receive": self.auto_receive,
+            "network_dir": self.network_dir,
             "terminal_history_lines": self.terminal_history_lines,
             "last_open_dir": self.last_open_dir,
             "recent_files": self.recent_files,

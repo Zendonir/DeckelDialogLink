@@ -474,11 +474,12 @@ impl DeckelApp {
         }
         self.poll_task();
         self.standby_update();
+        self.net_poll();
         self.run_update();
         if self.sim.update() {
             self.ctx.request_repaint_after(std::time::Duration::from_millis(30));
         }
-        if self.busy() {
+        if self.busy() || self.ext.net.busy {
             self.ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
     }
