@@ -767,7 +767,12 @@ fn findings_list(ui: &mut Ui, findings: &[Finding]) {
 }
 
 fn gate_hint(ui: &mut Ui, reasons: &[String]) {
-    if !reasons.is_empty() {
+    if !reasons.is_empty() && reasons.iter().all(|r| r == crate::logic::BUSY) {
+        // the running transfer itself, not an error: say what is locked and how to end it
+        ui.label(
+            RichText::new("Vorgang läuft – weitere Aufträge erst nach dem Ende oder nach ABBRUCH (F8).").color(DIM),
+        );
+    } else if !reasons.is_empty() {
         ui.label(RichText::new(format!("GESPERRT: {}", reasons.join("; "))).color(ORANGE));
     }
 }

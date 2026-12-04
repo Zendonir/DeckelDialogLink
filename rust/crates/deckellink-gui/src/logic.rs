@@ -143,7 +143,7 @@ impl Gate {
 }
 
 const NO_TARGET: &str = "Kein COM-Port gewählt (unter 8 Einstellungen festlegen)";
-const BUSY: &str = "Ein anderer Vorgang läuft";
+pub(crate) const BUSY: &str = "Ein anderer Vorgang läuft";
 
 pub fn evaluate_send_gate(
     program: Option<&LoadedProgram>,
