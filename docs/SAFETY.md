@@ -48,7 +48,7 @@ Wählt der Bediener an der CNC „DNC extern“, kann DeckelLink auf der Seite *
 - Lesen (Inhaltsverzeichnis, Programm holen) startet per Klick; alles, was die Steuerung verändert, öffnet vorher eine Bestätigung.
 - Kopieren: holen (Sicherung) → Kopf und Prüfsummen auf die neue Nummer anpassen → senden → zurücklesen und vergleichen.
 - Umbenennen: wie Kopieren; die alte Nummer wird erst gelöscht, wenn die neue zurückgelesen identisch ist. Bestätigung durch Eintippen der alten Nummer.
-- Werkzeugtabelle (Seite Werkzeuge → Abgleich mit der Steuerung): „In CNC schreiben“ nur nach Eintippen von TT. Ablauf: `%TT` sichern → senden; lehnt die Steuerung ab (vorhanden), alte Tabelle löschen und erneut senden; wird die neue nicht angenommen, schreibt DeckelLink die Sicherung zurück. Danach zurücklesen und vergleichen. In der Datei ändert DeckelLink nur R, L und den Namen bekannter Werkzeuge; alle anderen Angaben der Steuerung bleiben, wie sie sind.
+- Werkzeugtabelle (Seite Werkzeuge → Abgleich mit der Steuerung): „In CNC schreiben“ nur nach Eintippen von TT. Ablauf: `%TT` sichern → senden; lehnt die Steuerung ab (vorhanden), alte Tabelle löschen und erneut senden; wird die neue nicht angenommen, schreibt DeckelLink die Sicherung zurück. Danach zurücklesen und vergleichen. Für Werkzeuge, die DeckelLink kennt, schreibt es alle Werte der Werkzeugseite (M/I, R, L, Name, FE, FEU, FZ, FZU, S, Versatz X/Y/Z). Unbekannte Angaben in einer Zeile und Werkzeuge, die nur in der Steuerung stehen, bleiben unverändert. Vor dem Schreiben zeigt der Abgleich jede Änderung.
 - Maschinenparameter werden nie über DNC extern gelesen oder geändert (Kennungen mit `MP` werden abgelehnt).
 
 ## Nachladebetrieb (LSV2)

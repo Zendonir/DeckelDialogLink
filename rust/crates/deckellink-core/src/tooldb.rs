@@ -77,6 +77,18 @@ pub struct Tool {
     /// part of the tool file for the machine.
     pub cut_length: f64,
     pub stick_out: f64,
+    /// Further values of the tool screen of the control (see
+    /// [`crate::toolsync::TOOL_FIELDS`]); `feed` is F-Ebene `FE` (mm/min), `speed` the
+    /// Drehzahl `S`. `inch` = `I/M:I` (inch) instead of `I/M:M` (metric).
+    pub inch: bool,
+    /// F-Ebene/U `FEU` (mm/U).
+    pub feed_rev: f64,
+    /// F-Zustellung `FZ` (mm/min).
+    pub feed_depth: f64,
+    /// F-Zustellung/U `FZU` (mm/U).
+    pub feed_depth_rev: f64,
+    /// Versatz X, Y, Z (mm).
+    pub offset: [f64; 3],
 }
 
 impl Tool {
@@ -93,6 +105,11 @@ impl Tool {
             note: String::new(),
             cut_length: 0.0,
             stick_out: 0.0,
+            inch: false,
+            feed_rev: 0.0,
+            feed_depth: 0.0,
+            feed_depth_rev: 0.0,
+            offset: [0.0; 3],
         }
     }
 
@@ -112,7 +129,8 @@ impl Tool {
         if !self.length.is_finite() || self.length.abs() > 2000.0 {
             out.push(format!("T{n}: Länge {} ist unplausibel", py_repr(self.length)));
         }
-        if self.feed < 0.0 || self.speed < 0.0 || self.flutes < 0 {
+        let rates = [self.feed, self.speed, self.feed_rev, self.feed_depth, self.feed_depth_rev];
+        if rates.iter().any(|v| *v < 0.0) || self.flutes < 0 {
             out.push(format!("T{n}: negative Werte sind nicht zulässig"));
         }
         out
@@ -131,6 +149,13 @@ impl Tool {
             "note": self.note,
             "cut_length": self.cut_length,
             "stick_out": self.stick_out,
+            "inch": self.inch,
+            "feed_rev": self.feed_rev,
+            "feed_depth": self.feed_depth,
+            "feed_depth_rev": self.feed_depth_rev,
+            "offset_x": self.offset[0],
+            "offset_y": self.offset[1],
+            "offset_z": self.offset[2],
         })
     }
 
@@ -182,6 +207,12 @@ impl Tool {
             note: text("note").unwrap_or(defaults.note),
             cut_length: geometry("cut_length", defaults.cut_length),
             stick_out: geometry("stick_out", defaults.stick_out),
+            inch: object.get("inch").and_then(Value::as_bool).unwrap_or(defaults.inch),
+            feed_rev: geometry("feed_rev", defaults.feed_rev),
+            feed_depth: geometry("feed_depth", defaults.feed_depth),
+            feed_depth_rev: geometry("feed_depth_rev", defaults.feed_depth_rev),
+            offset: ["offset_x", "offset_y", "offset_z"]
+                .map(|key| float(key).ok().flatten().filter(|v| v.is_finite()).unwrap_or(0.0)),
         })
     }
 }

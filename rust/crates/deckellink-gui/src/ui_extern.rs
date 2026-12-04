@@ -715,9 +715,9 @@ pub fn tools_sync_box(app: &mut DeckelApp, ui: &mut Ui) {
                     });
                     ui.label(
                         RichText::new(
-                            "In die Steuerung schreibt DeckelLink nur Radius, Länge und Name; alle anderen Werte \
-                             bleiben so, wie die Steuerung sie ausgegeben hat. Übernehmen setzt in DeckelLink \
-                             zusätzlich Drehzahl (S) und Vorschub (F-Ebene).",
+                            "Übernehmen und Schreiben betreffen alle Werte. Werte, die 0 sind, lässt DeckelLink \
+                             beim Schreiben weg, so wie die Steuerung es tut (M/I, R, L und S stehen immer da). \
+                             Unbekannte Angaben in einer Zeile bleiben unverändert.",
                         )
                         .color(DIM),
                     );

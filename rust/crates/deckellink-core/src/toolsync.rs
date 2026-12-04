@@ -1,9 +1,8 @@
 //! Comparison of DeckelLink's tool table with the tool table `%TT` of the control and the file
-//! to write it back. Only the values observed in a real `%TT` are touched (number `TT<n>`,
-//! radius `R`, length `L`, name in brackets, see
-//! [`crate::tooldb::ToolExportTemplate::observed_dialog11`]); every other part of a line the
-//! control wrote (`I/M:M`, `S0`, unknown fields) stays exactly as it was. Tools that exist only
-//! in the control are kept; tools only in DeckelLink are added with the template line.
+//! to write it back. All values of the tool screen are written (M/I, R, L, name, FE, FEU, FZ,
+//! FZU, S, Versatz X/Y/Z, see [`TOOL_FIELDS`]); words DeckelLink does not know stay as the
+//! control wrote them. Tools that exist only in the control are kept unchanged; tools only in
+//! DeckelLink are added.
 
 use crate::tooldb::{
     append_d11_end, fmt_number, parse_tool_file, MeasuredTool, Tool, ToolDataError, ToolExportTemplate,
@@ -42,6 +41,11 @@ fn differs(a: f64, b: f64) -> bool {
 /// Compare `tools` with the tool table file of the control (sorted by number).
 pub fn compare(cnc_file: &[u8], tools: &[Tool], template: &ToolExportTemplate) -> Result<Vec<SyncRow>, ToolDataError> {
     let mut cnc = parse_table(cnc_file);
+    let lines: Vec<ToolLine> = crate::library::decode_ascii(cnc_file)
+        .lines()
+        .filter(|l| line_number(l).is_some())
+        .filter_map(tool_line)
+        .collect();
     if cnc.is_empty() {
         // a user-defined layout without R/L words
         cnc = parse_tool_file(cnc_file, &template_or_observed(template)).unwrap_or_default();
@@ -64,6 +68,14 @@ pub fn compare(cnc_file: &[u8], tools: &[Tool], template: &ToolExportTemplate) -
                 }
                 if let Some(n) = c.name.as_ref().filter(|n| !p.name.is_empty() && **n != p.name) {
                     diff.push(format!("Name „{n}“ → „{}“", p.name));
+                }
+                if let Some(line) = lines.iter().find(|l| l.number == number) {
+                    for code in LINE_ORDER.iter().filter(|c| !matches!(**c, "R" | "L")) {
+                        let (cnc, pc) = (line_value(line, code), tool_value(p, code));
+                        if !same_value(&cnc, &pc) {
+                            diff.push(format!("{} {cnc} → {pc}", code.trim_end_matches(':')));
+                        }
+                    }
                 }
                 if diff.is_empty() {
                     SyncState::Same
@@ -117,16 +129,19 @@ pub fn parse_table(file: &[u8]) -> Vec<MeasuredTool> {
 /// Meaning of the words of a tool line, as the tool screen of the FP2A labels them (observed
 /// on 2026-12-04: `T2 I/M:M R2 L110.112 (fRAESER) FE20 FEU200 FZ300 FZU200 S3000 X1 Y2 Z3`
 /// is shown as Werkzeug T2, M/I M, Kommentar, Radius, Laenge, F-Ebene, F-Ebene/U,
-/// F-Zustellung, F-Zustellung/U, Drehzahl, Versatz X/Y/Z). Code, label, unit.
+/// F-Zustellung, F-Zustellung/U, Drehzahl, Versatz X/Y/Z; meanings and units as given by the
+/// user on 2026-12-04: M/I metric/inch, R radius (not diameter), L length correction, FE/FZ
+/// feed in the plane / infeed in mm/min, FEU/FZU the same per revolution in mm/U).
+/// Code, label, unit.
 pub const TOOL_FIELDS: [(&str, &str, &str); 12] = [
     ("I/M:", "M/I", ""),
     ("R", "Radius", "mm"),
     ("L", "Länge", "mm"),
-    ("FEU", "F-Ebene/U", ""),
-    ("FE", "F-Ebene", ""),
-    ("FZU", "F-Zustellung/U", ""),
-    ("FZ", "F-Zustellung", ""),
-    ("S", "Drehzahl", "1/min"),
+    ("FEU", "F-Ebene/U", "mm/U"),
+    ("FE", "F-Ebene", "mm/min"),
+    ("FZU", "F-Zustellung/U", "mm/U"),
+    ("FZ", "F-Zustellung", "mm/min"),
+    ("S", "Drehzahl", "U/min"),
     ("X", "Versatz X", "mm"),
     ("Y", "Versatz Y", "mm"),
     ("Z", "Versatz Z", "mm"),
@@ -201,6 +216,10 @@ pub fn tool_lines(file: &[u8]) -> Vec<ToolLine> {
 /// Differences of the tool values between the `%TT` that was sent and the one read back
 /// (number, R, L, name; formatting is ignored). Empty = same values. German text per tool.
 pub fn table_differences(sent: &[u8], back: &[u8]) -> Vec<String> {
+    let lines = |file: &[u8]| -> Vec<ToolLine> {
+        crate::library::decode_ascii(file).lines().filter(|l| line_number(l).is_some()).filter_map(tool_line).collect()
+    };
+    let (sent_lines, back_lines) = (lines(sent), lines(back));
     let sent = parse_table(sent);
     let back = parse_table(back);
     let mut numbers: Vec<i64> = sent.iter().chain(back.iter()).map(|t| t.number).collect();
@@ -231,6 +250,15 @@ pub fn table_differences(sent: &[u8], back: &[u8]) -> Vec<String> {
                         b.name.clone().unwrap_or_default()
                     ));
                 }
+                let line = |all: &[ToolLine]| all.iter().find(|l| l.number == number).cloned();
+                if let (Some(ls), Some(lb)) = (line(&sent_lines), line(&back_lines)) {
+                    for code in LINE_ORDER.iter().filter(|c| !matches!(**c, "R" | "L")) {
+                        let (x, y) = (line_value(&ls, code), line_value(&lb, code));
+                        if !same_value(&x, &y) {
+                            diff.push(format!("{} gesendet {x}, Steuerung {y}", code.trim_end_matches(':')));
+                        }
+                    }
+                }
                 if !diff.is_empty() {
                     out.push(format!("T{number}: {}", diff.join(", ")));
                 }
@@ -255,34 +283,94 @@ fn is_number(text: &str) -> bool {
     !t.is_empty() && t.chars().all(|c| c.is_ascii_digit() || c == '.' || c == ',')
 }
 
-/// Line of the control with R, L and name of `tool`; everything else unchanged.
-fn update_line(line: &str, tool: &Tool) -> String {
-    let (fields, name) = match line.find('(') {
-        Some(at) => (line.get(..at).unwrap_or_default(), line.get(at..).map(str::trim_end)),
-        None => (line.trim_end(), None),
+/// Order of the values in a tool line as the control writes them (program tool table
+/// `T2 I/M:M R2 L110.112 (…) FE20 FEU200 FZ300 FZU200 S3000 X1 Y2 Z3`, `%TT` line
+/// `TT1 I/M:M R4 L160 S0 (…)`). `M/I`, R, L and S are always written; the other values only if
+/// they are not 0 or the line of the control already has them (the control left them out in
+/// `%TT` when 0, observed 2026-12-04; whether it accepts them in `%TT` is not verified).
+const LINE_ORDER: [&str; 11] = ["I/M:", "R", "L", "FE", "FEU", "FZ", "FZU", "S", "X", "Y", "Z"];
+
+/// Values of `tool` per code of [`LINE_ORDER`], as written in a line.
+fn tool_value(tool: &Tool, code: &str) -> String {
+    let number = match code {
+        "I/M:" => return if tool.inch { "I".into() } else { "M".into() },
+        "R" => tool.radius(),
+        "L" => tool.length,
+        "FE" => tool.feed,
+        "FEU" => tool.feed_rev,
+        "FZ" => tool.feed_depth,
+        "FZU" => tool.feed_depth_rev,
+        "S" => tool.speed,
+        "X" => tool.offset[0],
+        "Y" => tool.offset[1],
+        "Z" => tool.offset[2],
+        _ => 0.0,
     };
-    let words: Vec<String> = fields
-        .split_whitespace()
-        .map(|w| {
-            if w.strip_prefix('R').is_some_and(is_number) {
-                format!("R{}", fmt_number(tool.radius()))
-            } else if w.strip_prefix('L').is_some_and(is_number) {
-                format!("L{}", fmt_number(tool.length))
-            } else {
-                w.to_string()
-            }
-        })
-        .collect();
-    let mut out = words.join(" ");
-    match (name, tool.name.is_empty()) {
-        (_, false) => out.push_str(&format!(" ({})", tool.name)),
-        (Some(n), true) => {
-            out.push(' ');
-            out.push_str(n);
+    fmt_number(number)
+}
+
+/// Value of `code` in a line of the control as text; a missing value counts as `0` (`M`).
+fn line_value(line: &ToolLine, code: &str) -> String {
+    line.value(code)
+        .and_then(|v| v.split_whitespace().next())
+        .map_or_else(|| if code == "I/M:" { "M".into() } else { "0".into() }, str::to_string)
+}
+
+/// Same value (numbers compared as numbers: `4` = `4.000`).
+fn same_value(a: &str, b: &str) -> bool {
+    let number = |t: &str| t.replace(',', ".").parse::<f64>().ok();
+    match (number(a), number(b)) {
+        (Some(x), Some(y)) => !differs(x, y),
+        _ => a.eq_ignore_ascii_case(b),
+    }
+}
+
+/// Take the values of a line of the control into `tool` (M/I, feeds, speed, offsets; a value
+/// the line leaves out is 0, as the control leaves out zeros). R, L and the name are taken by
+/// the caller from [`parse_table`].
+pub fn apply_line(tool: &mut Tool, line: &ToolLine) {
+    let number = |code: &str| line_value(line, code).replace(',', ".").parse::<f64>().unwrap_or(0.0);
+    tool.inch = line_value(line, "I/M:").eq_ignore_ascii_case("I");
+    tool.feed = number("FE");
+    tool.feed_rev = number("FEU");
+    tool.feed_depth = number("FZ");
+    tool.feed_depth_rev = number("FZU");
+    tool.speed = number("S");
+    tool.offset = [number("X"), number("Y"), number("Z")];
+}
+
+/// `%TT` line for `tool`: all values of the tool screen; `present` are the codes the line of
+/// the control had (always written again), `unknown` its words DeckelLink does not know
+/// (kept), `name` the text in brackets.
+fn table_line(tool: &Tool, present: &[String], unknown: &[String], name: &str) -> String {
+    let mut out = format!("TT{}", tool.number);
+    for code in LINE_ORDER {
+        let value = tool_value(tool, code);
+        let always = matches!(code, "I/M:" | "R" | "L" | "S");
+        if always || present.iter().any(|c| c == code) || !same_value(&value, "0") {
+            out.push_str(&format!(" {code}{value}"));
         }
-        (None, true) => {}
+    }
+    for word in unknown {
+        out.push(' ');
+        out.push_str(word);
+    }
+    if !name.is_empty() {
+        out.push_str(&format!(" ({name})"));
     }
     out
+}
+
+/// Line of the control with all values of `tool`; unknown words stay, the name of the
+/// control stays if DeckelLink has none.
+fn update_line(line: &str, tool: &Tool) -> String {
+    let Some(parsed) = tool_line(line) else { return line.trim_end().to_string() };
+    let present: Vec<String> =
+        parsed.fields.iter().filter(|(c, _, _)| !c.is_empty()).map(|(c, _, _)| c.clone()).collect();
+    let unknown: Vec<String> =
+        parsed.fields.iter().filter(|(c, _, _)| c.is_empty()).map(|(_, _, v)| v.clone()).collect();
+    let name = if tool.name.is_empty() { parsed.comment.as_str() } else { tool.name.as_str() };
+    table_line(tool, &present, &unknown, name)
 }
 
 fn template_line(tool: &Tool, template: &ToolExportTemplate) -> String {
@@ -311,6 +399,7 @@ pub fn merged_file(
     tools: &[Tool],
     template: &ToolExportTemplate,
 ) -> Result<Vec<u8>, ToolDataError> {
+    let configured = template.configured();
     let template = template_or_observed(template);
     let text = cnc_file.map(crate::library::decode_ascii).unwrap_or_default();
     let mut lines: Vec<String> = vec!["%TT".into()];
@@ -344,7 +433,13 @@ pub fn merged_file(
     }
     let mut new: Vec<&Tool> = tools.iter().filter(|t| !seen.contains(&t.number)).collect();
     new.sort_by_key(|t| t.number);
-    lines.extend(new.into_iter().map(|t| template_line(t, &template)));
+    lines.extend(new.into_iter().map(|t| {
+        if configured {
+            template_line(t, &template)
+        } else {
+            table_line(t, &[], &[], &t.name)
+        }
+    }));
     if lines.len() == 1 {
         return Err(ToolDataError("Werkzeugtabelle ist leer.".into()));
     }
@@ -412,6 +507,45 @@ mod tests {
     }
 
     #[test]
+    fn all_tool_values_are_written_and_compared() {
+        let mut t = tool(2, "FRAESER", 4.0, 110.112);
+        t.feed = 20.0;
+        t.feed_rev = 200.0;
+        t.feed_depth = 300.0;
+        t.feed_depth_rev = 200.0;
+        t.speed = 3000.0;
+        t.offset = [1.0, 2.0, -3.5];
+        let cnc = b"%TT\r\nTT1 I/M:M R4 L160 S0 (3D Taster) \r\nTT2 I/M:M R2 L110 S0 Q9 (alt)\r\n?\r\n0000\r\n";
+        let rows = compare(cnc, std::slice::from_ref(&t), &ToolExportTemplate::default()).unwrap();
+        let SyncState::Different(diff) = &rows[1].state else { panic!("{:?}", rows[1].state) };
+        assert!(diff.contains(&"FE 0 → 20".to_string()) && diff.contains(&"Z 0 → -3.5".to_string()), "{diff:?}");
+        let file = merged_file(Some(cnc), std::slice::from_ref(&t), &ToolExportTemplate::default()).unwrap();
+        let text = String::from_utf8_lossy(&file).into_owned();
+        assert!(text.contains("TT1 I/M:M R4 L160 S0 (3D Taster)\r\n"), "{text}");
+        let line = "TT2 I/M:M R2 L110.112 FE20 FEU200 FZ300 FZU200 S3000 X1 Y2 Z-3.5 Q9 (FRAESER)\r\n";
+        assert!(text.contains(line), "{text}");
+        // a tool only in DeckelLink, zeros left out, inch
+        t.number = 5;
+        t.inch = true;
+        t.feed_rev = 0.0;
+        t.offset = [0.0; 3];
+        let file = merged_file(None, std::slice::from_ref(&t), &ToolExportTemplate::default()).unwrap();
+        assert!(file.starts_with(b"%TT\r\nTT5 I/M:I R2 L110.112 FE20 FZ300 FZU200 S3000 (FRAESER)\r\n"));
+        // read back: same values; a changed feed is reported
+        assert!(table_differences(&file, &file).is_empty());
+        let back = String::from_utf8_lossy(&file).replace("FE20", "FE25");
+        assert_eq!(table_differences(&file, back.as_bytes()), vec!["T5: FE gesendet 20, Steuerung 25".to_string()]);
+        // take over from the control
+        let mut taken = Tool::new(2);
+        apply_line(&mut taken, &tool_line(line).unwrap());
+        assert_eq!(
+            (taken.feed, taken.feed_depth_rev, taken.speed, taken.offset),
+            (20.0, 200.0, 3000.0, [1.0, 2.0, -3.5])
+        );
+        assert!(!taken.inch);
+    }
+
+    #[test]
     fn tool_line_fields_as_on_the_tool_screen() {
         let t = tool_line("T2 I/M:M R2 L110.112 (fRAESER) FE20 FEU200 FZ300 FZU200 S3000 X1 Y2 Z3 ").unwrap();
         assert_eq!(t.number, 2);
@@ -433,12 +567,12 @@ mod tests {
                 "Versatz Z"
             ]
         );
-        assert_eq!(t.value("FEU"), Some("200"));
+        assert_eq!(t.value("FEU"), Some("200 mm/U"));
         assert_eq!(t.value("L"), Some("110.112 mm"));
         assert_eq!(t.value("I/M:"), Some("M"));
         assert_eq!(t.short(), "R2 L110.112 FE20 FZ300 S3000");
         let tt = tool_line("TT1 I/M:M R4 L160 S0 (3D Taster) ").unwrap();
-        assert_eq!((tt.number, tt.comment.as_str(), tt.value("S")), (1, "3D Taster", Some("0 1/min")));
+        assert_eq!((tt.number, tt.comment.as_str(), tt.value("S")), (1, "3D Taster", Some("0 U/min")));
         assert!(tool_line("%TT").is_none());
         assert!(tool_line("?").is_none());
         let file = b"%10*T\r\nT2 R2 L1\r\n?\r\n0000\r\n";

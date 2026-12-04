@@ -830,20 +830,8 @@ impl DeckelApp {
             if let Some(name) = &cnc.name {
                 tool.name = name.clone();
             }
-            let number = |code: &str| {
-                lines
-                    .iter()
-                    .find(|l| l.number == row.number)
-                    .and_then(|l| l.value(code))
-                    .and_then(|v| v.split_whitespace().next())
-                    .and_then(|v| v.replace(',', ".").parse::<f64>().ok())
-                    .filter(|v| *v > 0.0)
-            };
-            if let Some(speed) = number("S") {
-                tool.speed = speed;
-            }
-            if let Some(feed) = number("FE") {
-                tool.feed = feed;
+            if let Some(line) = lines.iter().find(|l| l.number == row.number) {
+                deckellink_core::toolsync::apply_line(tool, line);
             }
             changed += 1;
         }

@@ -150,12 +150,40 @@ fn tool_form(app: &mut DeckelApp, ui: &mut Ui) {
             label(ui, "Auskragung");
             drag(ui, &mut t.stick_out, 1000.0, " mm");
             ui.end_row();
-            label(ui, "Vorschub F");
-            drag(ui, &mut t.feed, 100_000.0, " mm/min");
+            label(ui, "M/I");
+            ui.horizontal(|ui| {
+                ui.radio_value(&mut t.inch, false, "M metrisch");
+                ui.radio_value(&mut t.inch, true, "I Inch");
+            });
             label(ui, "Drehzahl S");
             ui.add(
-                egui::DragValue::new(&mut t.speed).speed(5.0).range(0.0..=100_000.0).max_decimals(0).suffix(" 1/min"),
+                egui::DragValue::new(&mut t.speed).speed(5.0).range(0.0..=100_000.0).max_decimals(0).suffix(" U/min"),
             );
+            ui.end_row();
+            label(ui, "F-Ebene FE");
+            drag(ui, &mut t.feed, 100_000.0, " mm/min");
+            label(ui, "F-Ebene/U FEU");
+            drag(ui, &mut t.feed_rev, 100.0, " mm/U");
+            ui.end_row();
+            label(ui, "F-Zustellung FZ");
+            drag(ui, &mut t.feed_depth, 100_000.0, " mm/min");
+            label(ui, "F-Zustellung/U FZU");
+            drag(ui, &mut t.feed_depth_rev, 100.0, " mm/U");
+            ui.end_row();
+            label(ui, "Versatz X / Y");
+            ui.horizontal(|ui| {
+                for axis in 0..2 {
+                    if let Some(v) = t.offset.get_mut(axis) {
+                        ui.add(
+                            egui::DragValue::new(v).speed(0.1).range(-1000.0..=1000.0).max_decimals(3).suffix(" mm"),
+                        );
+                    }
+                }
+            });
+            label(ui, "Versatz Z");
+            if let Some(v) = t.offset.get_mut(2) {
+                ui.add(egui::DragValue::new(v).speed(0.1).range(-1000.0..=1000.0).max_decimals(3).suffix(" mm"));
+            }
             ui.end_row();
             label(ui, "Bemerkung");
             ui.add(egui::TextEdit::multiline(&mut t.note).desired_rows(2).desired_width(260.0));
@@ -165,7 +193,7 @@ fn tool_form(app: &mut DeckelApp, ui: &mut Ui) {
             ui.label(RichText::new(format!("! {problem}")).color(ORANGE));
         }
         ui.label(
-            RichText::new("Ø (Radius = Ø/2) und L gehen in die Werkzeugdatei und in den Grafik-Simulator.")
+            RichText::new("Ø (Radius R = Ø/2), L und alle Werte ab M/I gehen in die Werkzeugtabelle %TT der Steuerung; Ø und L auch in den Grafik-Simulator.")
                 .size(11.5)
                 .color(DIM),
         );
