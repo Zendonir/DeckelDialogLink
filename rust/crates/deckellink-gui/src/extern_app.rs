@@ -171,6 +171,9 @@ pub struct ExternState {
     pub cnc_info: BTreeMap<String, deckellink_core::nc::d11::HeadInfo>,
     /// Network folder (right side, second tab).
     pub net: crate::net_app::NetView,
+    /// Progress of the running job: sending (bytes, lines) or fetching (bytes received, s).
+    pub sent: Option<deckellink_core::transfer::TransferProgress>,
+    pub received: Option<(usize, f64)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -590,6 +593,8 @@ impl DeckelApp {
         let target = self.pc_dir();
         let mut options = self.ext.options;
         self.ext.status = Some((true, format!("{} …", job.label())));
+        self.ext.sent = None;
+        self.ext.received = None;
         if job.writes() {
             self.log.info(format!("DNC extern: {} (bestätigt)", job.label()));
         } else {
@@ -675,6 +680,8 @@ impl DeckelApp {
     }
 
     pub(crate) fn extern_finished(&mut self, outcome: ExternOutcome) {
+        self.ext.sent = None;
+        self.ext.received = None;
         for step in &outcome.steps {
             self.log.info(format!("DNC extern: {step}"));
         }

@@ -866,6 +866,20 @@ impl DeckelApp {
     }
 
     fn apply_event(&mut self, kind: TaskKind, event: Event) {
+        // DNC extern: progress belongs to the job on the page "CNC-Dateien"
+        if matches!(kind, TaskKind::Extern) {
+            match event {
+                Event::Progress(progress) => {
+                    self.ext.sent = Some(progress);
+                    return;
+                }
+                Event::ReceiveProgress(progress) => {
+                    self.ext.received = Some((progress.bytes_received, progress.elapsed_s));
+                    return;
+                }
+                _ => {}
+            }
+        }
         match event {
             Event::SendState(state) => {
                 if matches!(kind, TaskKind::ParamWrite) {

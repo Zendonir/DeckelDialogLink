@@ -50,7 +50,7 @@ use crate::transfer::dnc::{
     DncOutput, StepLog, CODE_LEN, RESPONSE_S,
 };
 use crate::transfer::lsv2::{ms, protocol_error, LinkError, Lsv2Link};
-use crate::transfer::EventSink;
+use crate::transfer::{Event, EventSink, ReceiveProgress, ReceiveState, TransferProgress};
 use crate::transport::{ErrorKind, Transport};
 
 /// Name of the tool table of the control.
@@ -396,8 +396,19 @@ fn fetch(link: &mut Lsv2Link<'_>, c: &Ctx, name: &str, log: StepLog<'_>) -> Resu
     let mut last = None;
     for style in styles {
         settle(link, c, log)?;
-        let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
-        let out = collect_output(link, &with_code(b"PTPP", style, name), b"R PP", c.wait, c.block_s, log, &mut none)?;
+        let start = link.monotonic();
+        // bytes received so far, for the progress display (the size is not known in advance)
+        let mut progress = |l: &mut Lsv2Link<'_>, _blocks: usize, bytes: usize| {
+            let elapsed_s = l.monotonic() - start;
+            l.emit(Event::ReceiveProgress(ReceiveProgress {
+                state: ReceiveState::Receiving,
+                bytes_received: bytes,
+                elapsed_s,
+                idle_s: 0.0,
+            }));
+        };
+        let out =
+            collect_output(link, &with_code(b"PTPP", style, name), b"R PP", c.wait, c.block_s, log, &mut progress)?;
         end_stray_output(link, c, &out.end, log)?;
         if out.end == DncEnd::Finished {
             if !first.confirmed {
@@ -422,9 +433,24 @@ fn fetch(link: &mut Lsv2Link<'_>, c: &Ctx, name: &str, log: StepLog<'_>) -> Resu
 
 fn send(link: &mut Lsv2Link<'_>, c: &Ctx, name: &str, data: &[u8], log: StepLog<'_>) -> Result<DncInput, LinkError> {
     settle(link, c, log)?;
-    let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
+    let start = link.monotonic();
+    let total_lines = data.iter().filter(|b| **b == b'\n').count();
+    let (mut counted, mut line) = (0usize, 0usize);
+    // bytes and lines sent so far, for the progress display (lines counted incrementally)
+    let mut progress = |l: &mut Lsv2Link<'_>, _blocks: usize, bytes: usize| {
+        line += data.get(counted..bytes).map_or(0, |d| d.iter().filter(|b| **b == b'\n').count());
+        counted = counted.max(bytes);
+        let elapsed_s = l.monotonic() - start;
+        l.emit(Event::Progress(TransferProgress {
+            bytes_done: bytes,
+            bytes_total: data.len(),
+            current_line: line,
+            total_lines,
+            elapsed_s,
+        }));
+    };
     // serve_input answers a request with PRPP + its identification
-    let sent = serve_input(link, &c.code(b"PRPP", name), data, c.max_text, c.wait, c.block_s, log, &mut none)?;
+    let sent = serve_input(link, &c.code(b"PRPP", name), data, c.max_text, c.wait, c.block_s, log, &mut progress)?;
     end_stray_output(link, c, &sent.end, log)?;
     Ok(sent)
 }
@@ -893,6 +919,39 @@ mod tests {
         // the control never overwrites
         let r = run(&mut c, ExternJob::Send { name: "99".into(), data: program("99") }, &mut Vec::new());
         assert!(!r.ok && r.text.contains("PRPPF"), "{r:?}");
+    }
+
+    #[test]
+    fn send_and_fetch_report_progress() {
+        let mut c = machine(&[("10", program("10"))]);
+        let mut events: Vec<Event> = Vec::new();
+        let job = |c: &mut DncCnc, job: ExternJob, events: &mut Vec<Event>| {
+            let mut store = |_: &str, _: &[u8]| Ok(String::new());
+            run_extern(
+                c,
+                &protocol(),
+                &job,
+                &FakeClock::default(),
+                &CancelToken::new(),
+                events,
+                &mut |_| {},
+                &mut store,
+                &mut ExternOptions::default(),
+            )
+            .unwrap()
+        };
+        let data = program("99");
+        assert!(job(&mut c, ExternJob::Send { name: "99".into(), data: data.clone() }, &mut events).ok);
+        let last = events.iter().rev().find_map(|e| match e {
+            Event::Progress(p) => Some(p.clone()),
+            _ => None,
+        });
+        let last = last.unwrap();
+        assert_eq!((last.bytes_done, last.bytes_total), (data.len(), data.len()));
+        assert_eq!(last.current_line, last.total_lines);
+        events.clear();
+        job(&mut c, ExternJob::Fetch("10".into()), &mut events);
+        assert!(events.iter().any(|e| matches!(e, Event::ReceiveProgress(p) if p.bytes_received > 0)));
     }
 
     #[test]

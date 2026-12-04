@@ -8,6 +8,7 @@ use deckellink_core::transfer::dnc_extern::{IdentChoice, IdentStyle, DEFAULT_PAU
 
 use crate::app::{Action, DeckelApp};
 use crate::extern_app::{version_label, CompareState, ExternAction, ExternDialog};
+use crate::logic::{format_bytes, format_duration};
 use crate::net_app::NetAction;
 use crate::theme::{message, screen_box, screen_key, Tone, CYAN, DIM, GREEN, ORANGE, RED, TEXT, YELLOW};
 
@@ -52,6 +53,9 @@ pub fn page(app: &mut DeckelApp, ui: &mut Ui) {
             },
             |ui| {
                 ui.label(text);
+                if busy {
+                    job_progress(app, ui);
+                }
             },
         );
     }
@@ -180,6 +184,36 @@ fn ident_choice(app: &mut DeckelApp, ui: &mut Ui) {
         )
         .color(DIM),
     );
+}
+
+/// Progress of the running job (sending: bytes, lines, remaining time; fetching: bytes).
+fn job_progress(app: &DeckelApp, ui: &mut Ui) {
+    if let Some(p) = &app.ext.sent {
+        crate::ui::progress_bar(ui, p.percent());
+        #[allow(clippy::cast_precision_loss)]
+        let remaining = (p.elapsed_s > 1.0 && p.bytes_done > 0)
+            .then(|| (p.bytes_total.saturating_sub(p.bytes_done)) as f64 * p.elapsed_s / p.bytes_done as f64);
+        let mut text = format!(
+            "{} von {}  |  Zeile {} von {}  |  {}",
+            format_bytes(p.bytes_done),
+            format_bytes(p.bytes_total),
+            p.current_line,
+            p.total_lines,
+            format_duration(p.elapsed_s)
+        );
+        if let Some(r) = remaining {
+            text.push_str(&format!("  |  noch etwa {}", format_duration(r)));
+        }
+        ui.label(RichText::new(text).monospace().color(TEXT));
+    } else if let Some((bytes, elapsed)) = app.ext.received {
+        ui.label(
+            RichText::new(format!("{} empfangen  |  {}", format_bytes(bytes), format_duration(elapsed)))
+                .monospace()
+                .color(TEXT),
+        );
+    } else {
+        ui.label(RichText::new("Warte auf die Steuerung …").color(DIM));
+    }
 }
 
 fn cnc_panel(app: &mut DeckelApp, ui: &mut Ui, idle: bool) {

@@ -4,6 +4,9 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ## [Unveröffentlicht]
 
+### Neu
+- **Fortschritt bei DNC extern:** Beim Senden zeigt die Seite „CNC-Dateien“ jetzt einen Fortschrittsbalken mit Bytes, Zeile, Laufzeit und geschätzter Restzeit. Beim Holen zeigt sie die empfangenen Bytes. Bisher stand dort nur „Läuft“.
+
 ### Beobachtet an der FP2A (0.10.0-alpha.13, Nachladetest %7998)
 - Die Steuerung hat eine selbst erstellte Datei mit Kopf `%7998 (M-D11-000000- -04.12.26-NACHLADETEST)` angenommen und den Kommentar im Verzeichnis angezeigt.
 - Beim Nachladen sank der freie Programmspeicher bis auf etwa 10 KB. Die Steuerung puffert also so viel, wie Platz ist.

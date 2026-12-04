@@ -335,6 +335,11 @@ impl<'a> Lsv2Link<'a> {
         &mut *self.transport
     }
 
+    /// Monotonic time of the link's clock (seconds), e.g. for the elapsed time of a progress.
+    pub fn monotonic(&self) -> f64 {
+        self.clock.monotonic()
+    }
+
     /// Report a transfer event (state, progress, modem lines) through the link's sink.
     pub fn emit(&mut self, event: Event) {
         self.events.emit(event);

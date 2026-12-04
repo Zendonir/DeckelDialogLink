@@ -777,7 +777,7 @@ fn gate_hint(ui: &mut Ui, reasons: &[String]) {
     }
 }
 
-fn progress_bar(ui: &mut Ui, percent: f64) {
+pub(crate) fn progress_bar(ui: &mut Ui, percent: f64) {
     #[allow(clippy::cast_possible_truncation)]
     let fraction = (percent / 100.0) as f32;
     ui.add(
