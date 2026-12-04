@@ -68,6 +68,21 @@ Die folgenden Punkte stammen aus den Schulungsunterlagen. Sie beschreiben die Be
 - Die Schnittstelle lässt sich in der Unterbetriebsart **KONFIG I/O** für bis zu **7 Übertragungspartner** einstellen: Gerätenummer, Kanal, Bezeichnung, **Baudrate bis maximal 19200**, Datenbreite, Stoppbits, Parität, gegebenenfalls Übertragungsprotokoll und Partnerbezeichnung. Die Werte müssen im Partnergerät (also im DeckelLink-Profil) identisch eingestellt sein.
 - Ein- und Auslesen erfolgt in der Hilfsbetriebsart **DATEN-TRANSFER** (Hauptbetriebsart 3). Im Eingabefeld werden das Gerät und Filter gewählt (welche zugehörigen Dateien nicht übertragen werden), in der BEFEHLE-Zeile die Programmnummer. Gestartet wird mit der **START**-Taste an der Steuerung.
 - Übertragen werden Haupt- und Makroprogramme mit zugehörigen Dateien (Unterprogramme, Werkzeug- und Parameterdateien). Beim Einlesen wird das Programm unter der Nummer gespeichert, unter der es im Sendesystem archiviert war.
+- **Werkzeugzeile (beobachtet 2026-12-04, Werkzeugseite der Steuerung verglichen):** `T2 I/M:M R2 L110.112 (FRAESER) FE20 FEU200 FZ300 FZU200 S3000 X1 Y2 Z3` in der Werkzeugtabelle eines Programms (`%10*T`), `TT1 I/M:M R4 L160 S0 (3D Taster)` in der globalen Tabelle `%TT`. Die Steuerung zeigt dafür an:
+
+  | Wort | Anzeige an der Steuerung |
+  |---|---|
+  | `T2` / `TT1` | Werkzeug |
+  | `I/M:M` | M/I (Bedeutung nicht bestätigt, vermutlich metrisch/Inch) |
+  | `( … )` | Kommentar |
+  | `R` | Radius |
+  | `L` | Laenge |
+  | `FE` / `FEU` | F-Ebene / F-Ebene/U |
+  | `FZ` / `FZU` | F-Zustellung / F-Zustellung/U |
+  | `S` | Drehzahl |
+  | `X` `Y` `Z` | Versatz |
+
+  Die Einheit von FE/FZ und die Bedeutung von „/U“ sind noch nicht bestätigt.
 - **Beobachtet an der FP2A (2026-12-04):** Makroprogramme heißen `%%<n>` (z. B. `%%1   ( -D11-000050-____F_-10.10.27-MAKRO BOHREN)` im Inhaltsverzeichnis). Eine Programmdatei enthält Kopf `%10`, lokale Werkzeugtabelle `%10*T`, Parameter `%10*P`, Hauptteil `%10*%` und Unterprogramme `%10*1`, `%10*2` …; bei Makros entsprechend `%%1*%`, `%%1*1`. Jeder Teil endet mit `?` und seiner Prüfsumme. Mit Filter `%*` gibt DNC lokal Auslesen außerdem die globalen P-Parameter `%PP` aus (`PP1  = 22 [PARAM TEST]`).
 - **Parallelbetrieb:** Die Steuerung kann im Hintergrund (Hauptbetriebsart 3) ein- oder auslesen, während sie in Hauptbetriebsart 2 ein Programm abarbeitet.
 - **Nachladebetrieb:** Nachladefunktion aktivieren (F3), EINLESEN wählen (F1) und starten (F8), dann in Hauptbetriebsart 2 das Programm anwählen (F5) und mit Zyklus-Start abarbeiten. Abgearbeitete Teile werden im Speicher gelöscht und „ratenweise" nachgeladen. Das deckt sich mit dem Grundsatz von DeckelLink: Der Start erfolgt immer an der CNC.

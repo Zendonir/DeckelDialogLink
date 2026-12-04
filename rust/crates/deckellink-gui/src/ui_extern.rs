@@ -689,7 +689,41 @@ pub fn tools_sync_box(app: &mut DeckelApp, ui: &mut Ui) {
                     act(app, ExternAction::ToolsAskWrite);
                 }
             });
-            let Some((_, rows)) = app.ext.tools.clone() else { return };
+            egui::CollapsingHeader::new(RichText::new("Was bedeuten die Werte einer Werkzeugzeile?").color(CYAN))
+                .id_salt("tool-fields")
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(
+                            "Bezeichnungen wie auf der Werkzeugseite der Steuerung, z. B. \
+                             T2 I/M:M R2 L110.112 (FRAESER) FE20 FEU200 FZ300 FZU200 S3000 X1 Y2 Z3",
+                        )
+                        .color(DIM),
+                    );
+                    egui::Grid::new("tool-field-legend").num_columns(3).spacing([16.0, 2.0]).show(ui, |ui| {
+                        for (code, label, unit) in deckellink_core::toolsync::TOOL_FIELDS {
+                            ui.label(
+                                RichText::new(if code == "T" { "T / TT" } else { code }).monospace().color(YELLOW),
+                            );
+                            ui.label(label);
+                            ui.label(RichText::new(unit).color(DIM));
+                            ui.end_row();
+                        }
+                        ui.label(RichText::new("( … )").monospace().color(YELLOW));
+                        ui.label("Kommentar / Name");
+                        ui.label("");
+                        ui.end_row();
+                    });
+                    ui.label(
+                        RichText::new(
+                            "In die Steuerung schreibt DeckelLink nur Radius, Länge und Name; alle anderen Werte \
+                             bleiben so, wie die Steuerung sie ausgegeben hat. Übernehmen setzt in DeckelLink \
+                             zusätzlich Drehzahl (S) und Vorschub (F-Ebene).",
+                        )
+                        .color(DIM),
+                    );
+                });
+            let Some((file, rows)) = app.ext.tools.clone() else { return };
+            let lines = deckellink_core::toolsync::tool_lines(&file);
             egui::Grid::new("tools-sync-grid").num_columns(4).striped(true).spacing([16.0, 3.0]).show(ui, |ui| {
                 for title in ["T", "Steuerung", "DeckelLink", "Abgleich"] {
                     ui.label(RichText::new(title).monospace().color(YELLOW));
@@ -697,13 +731,26 @@ pub fn tools_sync_box(app: &mut DeckelApp, ui: &mut Ui) {
                 ui.end_row();
                 for row in &rows {
                     ui.label(RichText::new(row.number.to_string()).monospace().color(TEXT));
-                    let cnc = row.cnc.as_ref().map_or("–".to_string(), |c| {
-                        format!(
+                    let line = lines.iter().find(|l| l.number == row.number);
+                    let cnc = match (row.cnc.as_ref(), line) {
+                        (Some(_), Some(l)) => format!("{} {}", l.short(), l.comment),
+                        (Some(c), None) => format!(
                             "R{} L{} {}",
                             c.radius.map_or("?".into(), deckellink_core::tooldb::fmt_number),
                             c.length.map_or("?".into(), deckellink_core::tooldb::fmt_number),
                             c.name.clone().unwrap_or_default()
-                        )
+                        ),
+                        _ => "–".to_string(),
+                    };
+                    let details = line.map(|l| {
+                        let mut text = format!("Werkzeug T{}", l.number);
+                        if !l.comment.is_empty() {
+                            text.push_str(&format!("\nKommentar: {}", l.comment));
+                        }
+                        for (_, label, value) in &l.fields {
+                            text.push_str(&format!("\n{label}: {value}"));
+                        }
+                        text
                     });
                     let pc = row.pc.as_ref().map_or("–".to_string(), |t| {
                         format!(
@@ -713,7 +760,10 @@ pub fn tools_sync_box(app: &mut DeckelApp, ui: &mut Ui) {
                             t.name
                         )
                     });
-                    ui.label(RichText::new(cnc).monospace().color(DIM));
+                    let cell = ui.label(RichText::new(cnc).monospace().color(DIM));
+                    if let Some(details) = details {
+                        cell.on_hover_text(details);
+                    }
                     ui.label(RichText::new(pc).monospace().color(DIM));
                     let (text, color) = match &row.state {
                         SyncState::Same => ("gleich".to_string(), GREEN),

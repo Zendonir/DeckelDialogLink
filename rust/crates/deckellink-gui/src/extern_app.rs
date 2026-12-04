@@ -807,6 +807,7 @@ impl DeckelApp {
     /// Values of the control into DeckelLink's table (new tools added); saved with F4.
     fn tools_take_over(&mut self) {
         let Some((file, rows)) = self.ext.tools.clone() else { return };
+        let lines = deckellink_core::toolsync::tool_lines(&file);
         let mut changed = 0;
         for row in &rows {
             let Some(cnc) = &row.cnc else { continue };
@@ -828,6 +829,21 @@ impl DeckelApp {
             }
             if let Some(name) = &cnc.name {
                 tool.name = name.clone();
+            }
+            let number = |code: &str| {
+                lines
+                    .iter()
+                    .find(|l| l.number == row.number)
+                    .and_then(|l| l.value(code))
+                    .and_then(|v| v.split_whitespace().next())
+                    .and_then(|v| v.replace(',', ".").parse::<f64>().ok())
+                    .filter(|v| *v > 0.0)
+            };
+            if let Some(speed) = number("S") {
+                tool.speed = speed;
+            }
+            if let Some(feed) = number("FE") {
+                tool.feed = feed;
             }
             changed += 1;
         }

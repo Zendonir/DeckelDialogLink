@@ -114,6 +114,90 @@ pub fn parse_table(file: &[u8]) -> Vec<MeasuredTool> {
     out
 }
 
+/// Meaning of the words of a tool line, as the tool screen of the FP2A labels them (observed
+/// on 2026-12-04: `T2 I/M:M R2 L110.112 (fRAESER) FE20 FEU200 FZ300 FZU200 S3000 X1 Y2 Z3`
+/// is shown as Werkzeug T2, M/I M, Kommentar, Radius, Laenge, F-Ebene, F-Ebene/U,
+/// F-Zustellung, F-Zustellung/U, Drehzahl, Versatz X/Y/Z). Code, label, unit.
+pub const TOOL_FIELDS: [(&str, &str, &str); 12] = [
+    ("I/M:", "M/I", ""),
+    ("R", "Radius", "mm"),
+    ("L", "Länge", "mm"),
+    ("FEU", "F-Ebene/U", ""),
+    ("FE", "F-Ebene", ""),
+    ("FZU", "F-Zustellung/U", ""),
+    ("FZ", "F-Zustellung", ""),
+    ("S", "Drehzahl", "1/min"),
+    ("X", "Versatz X", "mm"),
+    ("Y", "Versatz Y", "mm"),
+    ("Z", "Versatz Z", "mm"),
+    ("T", "Werkzeug", ""),
+];
+
+/// One tool line of `%TT` (`TT1 …`) or of a program tool table `%10*T` (`T2 …`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ToolLine {
+    pub number: i64,
+    /// (code, label, value with unit) in the order of the line; unknown words with code "".
+    pub fields: Vec<(String, String, String)>,
+    /// Text in brackets (comment/name).
+    pub comment: String,
+}
+
+impl ToolLine {
+    /// Value of a field by code (`S`, `FE`), as written.
+    pub fn value(&self, code: &str) -> Option<&str> {
+        self.fields.iter().find(|(c, _, _)| c == code).map(|(_, _, v)| v.as_str())
+    }
+
+    /// Short text, e.g. `R2 L110.112 S3000 FE20 FZ300`.
+    pub fn short(&self) -> String {
+        self.fields
+            .iter()
+            .filter(|(c, _, _)| matches!(c.as_str(), "R" | "L" | "S" | "FE" | "FZ"))
+            .map(|(c, _, v)| format!("{c}{}", v.split_whitespace().next().unwrap_or_default()))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+}
+
+/// Fields of a tool line (`TT1 …` or `T2 …`); `None` for other lines.
+pub fn tool_line(line: &str) -> Option<ToolLine> {
+    let line = line.trim();
+    let rest = line.strip_prefix("TT").or_else(|| line.strip_prefix('T'))?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    let number: i64 = digits.parse().ok()?;
+    let mut out = ToolLine { number, ..ToolLine::default() };
+    // comment in brackets (anywhere in the line), the rest are words
+    let mut words = String::new();
+    let mut depth = 0usize;
+    for ch in rest.get(digits.len()..).unwrap_or_default().chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            _ if depth > 0 => out.comment.push(ch),
+            _ => words.push(ch),
+        }
+    }
+    out.comment = out.comment.trim().to_string();
+    for word in words.split_whitespace() {
+        let known = TOOL_FIELDS.iter().filter(|(code, _, _)| *code != "T").find_map(|(code, label, unit)| {
+            let value = word.strip_prefix(code)?;
+            let numeric = is_number(value);
+            (numeric || *code == "I/M:").then(|| {
+                let shown = if unit.is_empty() { value.to_string() } else { format!("{value} {unit}") };
+                ((*code).to_string(), (*label).to_string(), shown)
+            })
+        });
+        out.fields.push(known.unwrap_or_else(|| (String::new(), "unbekannt".into(), word.to_string())));
+    }
+    Some(out)
+}
+
+/// All tool lines of a file (`%TT` or a program with `%10*T`).
+pub fn tool_lines(file: &[u8]) -> Vec<ToolLine> {
+    crate::library::decode_ascii(file).lines().filter_map(tool_line).collect()
+}
+
 /// Differences of the tool values between the `%TT` that was sent and the one read back
 /// (number, R, L, name; formatting is ignored). Empty = same values. German text per tool.
 pub fn table_differences(sent: &[u8], back: &[u8]) -> Vec<String> {
@@ -325,5 +409,40 @@ mod tests {
         assert!(diff[0].starts_with("T1: L gesendet 160, Steuerung 161"));
         assert_eq!(diff[1], "T2 fehlt in der Steuerung");
         assert_eq!(diff[2], "T3 zusätzlich in der Steuerung");
+    }
+
+    #[test]
+    fn tool_line_fields_as_on_the_tool_screen() {
+        let t = tool_line("T2 I/M:M R2 L110.112 (fRAESER) FE20 FEU200 FZ300 FZU200 S3000 X1 Y2 Z3 ").unwrap();
+        assert_eq!(t.number, 2);
+        assert_eq!(t.comment, "fRAESER");
+        let labels: Vec<&str> = t.fields.iter().map(|(_, l, _)| l.as_str()).collect();
+        assert_eq!(
+            labels,
+            vec![
+                "M/I",
+                "Radius",
+                "Länge",
+                "F-Ebene",
+                "F-Ebene/U",
+                "F-Zustellung",
+                "F-Zustellung/U",
+                "Drehzahl",
+                "Versatz X",
+                "Versatz Y",
+                "Versatz Z"
+            ]
+        );
+        assert_eq!(t.value("FEU"), Some("200"));
+        assert_eq!(t.value("L"), Some("110.112 mm"));
+        assert_eq!(t.value("I/M:"), Some("M"));
+        assert_eq!(t.short(), "R2 L110.112 FE20 FZ300 S3000");
+        let tt = tool_line("TT1 I/M:M R4 L160 S0 (3D Taster) ").unwrap();
+        assert_eq!((tt.number, tt.comment.as_str(), tt.value("S")), (1, "3D Taster", Some("0 1/min")));
+        assert!(tool_line("%TT").is_none());
+        assert!(tool_line("?").is_none());
+        let file = b"%10*T\r\nT2 R2 L1\r\n?\r\n0000\r\n";
+        assert_eq!(tool_lines(file).len(), 1);
+        assert_eq!(tool_line("T5 Q7").unwrap().fields[0].1, "unbekannt");
     }
 }
