@@ -2,6 +2,17 @@
 
 Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionierung nach [SemVer](https://semver.org/lang/de/).
 
+## [Unveröffentlicht]
+
+### Beobachtet an der FP2A (0.10.0-alpha.13, Nachladetest %7998)
+- Die Steuerung hat eine selbst erstellte Datei mit Kopf `%7998 (M-D11-000000- -04.12.26-NACHLADETEST)` angenommen und den Kommentar im Verzeichnis angezeigt.
+- Beim Nachladen sank der freie Programmspeicher bis auf etwa 10 KB. Die Steuerung puffert also so viel, wie Platz ist.
+- Bei G90 versteht die DIALOG 11 die Kreismittelpunkte I/J absolut, bezogen auf den Programmnullpunkt. Fehlermeldung bei inkrementell gemeinten Werten: „Radiusabweichung zu groß“. Der Grafik-Simulator von DeckelLink rechnet bereits so.
+- `G40` im ersten Satz ohne vorherige Bahnkorrektur führte zu „Bahn-Anfang fehlt N1“.
+
+### Behoben
+- **Nachladebetrieb, Steuerung blieb in der Übertragung hängen:** Endete der Nachladebetrieb durch eine Zeitüberschreitung oder einen Protokollfehler, beendete DeckelLink die Übertragung bisher nur bei sich selbst. Die Steuerung wartete weiter auf Daten. Typischer Fall: Der Speicher ist voll (`T WA`), die Maschine arbeitet nicht ab, und nach 10 Minuten (Quittungs-Timeout Nachladebetrieb) gibt DeckelLink auf. Jetzt sendet DeckelLink wie beim Abbruch per Knopf `T BD` an die Steuerung. Die Meldung sagt dann auch, dass die CNC nach „Speicher voll“ nicht weitergemacht hat. Das gilt ebenso für Senden und für DNC extern.
+
 ## [Rust 0.10.0-alpha.13] – 2026-12-04
 
 ### Beobachtet an der FP2A (0.10.0-alpha.12)

@@ -405,7 +405,13 @@ pub fn serve_input(
             let _ = send_message(link, b"T BD", block_s);
             Err(LinkError::Cancelled)
         }
-        Err(err) => Err(err),
+        Err(LinkError::Failed(err)) => {
+            // likewise after a timeout or protocol error: end the transfer at the CNC (best
+            // effort, the line may be gone) instead of leaving it waiting for data
+            log(format!("PC → CNC: T BD (Übertragung beendet: {})", err.message));
+            let _ = send_message(link, b"T BD", block_s);
+            Err(LinkError::Failed(err))
+        }
         Ok(()) => Ok(input),
     }
 }
@@ -421,11 +427,15 @@ fn cnc_answer(
     let mut timeout = Some(RESPONSE_S);
     loop {
         let Some(message) = receive_message(link, timeout, block_s)? else {
-            return Err(protocol_error(
-                ErrorKind::Timeout,
-                "Keine Antwort der CNC innerhalb der Reaktionszeit (24 s).",
-                link.transport_name(),
-            ));
+            let text = match timeout {
+                Some(t) if t != RESPONSE_S => format!(
+                    "Die CNC hat nach „Speicher voll“ (T WA) {} s lang nicht mit T NB weitergemacht \
+                     (Profil: Quittungs-Timeout Nachladebetrieb). Abgearbeitet wurde in dieser Zeit nichts.",
+                    t.round()
+                ),
+                _ => "Keine Antwort der CNC innerhalb der Reaktionszeit (24 s).".to_string(),
+            };
+            return Err(protocol_error(ErrorKind::Timeout, text, link.transport_name()));
         };
         log(format!("CNC → PC: {}", text_of(&message)));
         let (code, _) = split_code(&message);
@@ -584,6 +594,8 @@ pub(crate) mod tests {
         last_seen: f64,
         /// `T BD` is handled like `T NB` (control that keeps on sending).
         pub(crate) ignore_abort: bool,
+        /// Nachladen with a memory that stays full: every `R PP` is answered with `T WA` only.
+        pub(crate) memory_full: bool,
         /// Program being read in (`PRPP` … `T FD`).
         receiving: Option<(String, Vec<u8>)>,
         pub(crate) from_pc: Vec<String>,
@@ -621,6 +633,7 @@ pub(crate) mod tests {
                 last_request: None,
                 last_seen: 0.0,
                 ignore_abort: false,
+                memory_full: false,
                 receiving: None,
                 from_pc: Vec::new(),
                 open: false,
@@ -742,6 +755,8 @@ pub(crate) mod tests {
             }
             if message.starts_with(b"PRPP") {
                 self.pending.push_back(b"M RR ".to_vec());
+            } else if message.starts_with(b"R PP") && self.memory_full {
+                self.pending.push_back(b"T WA 12".to_vec());
             } else if message.starts_with(b"R PP") {
                 if std::mem::take(&mut self.interrupt) {
                     self.pending.push_back(b"T WA 12".to_vec());
@@ -959,6 +974,37 @@ pub(crate) mod tests {
         assert_eq!(not_ready(b"RDPP"), b"RDPPF ");
         assert_eq!(unknown_function(b"ABCD  %10"), b"ABCDF");
         assert_eq!(normalized_code(b"M_RT"), b"M RT");
+    }
+
+    #[test]
+    fn drip_feed_with_full_memory_ends_the_transfer_at_the_cnc() {
+        let clock = FakeClock::default();
+        let p = protocol();
+        let mut cnc = DncCnc::idle(&p, Arc::new(clock.clone()), &[]);
+        cnc.memory_full = true;
+        cnc.open().unwrap();
+        let token = CancelToken::new();
+        let mut events = NoEvents;
+        let mut steps = Vec::new();
+        let result = {
+            let mut link = Lsv2Link::new(&mut cnc, &p, &clock, token, &mut events);
+            let mut none = |_: &mut Lsv2Link<'_>, _: usize, _: usize| {};
+            serve_input(
+                &mut link,
+                b"TDPP  %7998",
+                b"%7998\r\nN1 G0\r\n",
+                120,
+                Some(30.0),
+                3.0,
+                &mut |s| steps.push(s),
+                &mut none,
+            )
+        };
+        let Err(LinkError::Failed(err)) = result else { panic!("{result:?}") };
+        assert!(err.message.contains("T WA") && err.message.contains("30 s"), "{}", err.message);
+        // the CNC is not left waiting for data
+        assert_eq!(cnc.from_pc.last().map(String::as_str), Some("T BD"), "{:?}", cnc.from_pc);
+        assert!(steps.iter().any(|s| s.contains("T BD (Übertragung beendet")), "{steps:?}");
     }
 
     #[test]
