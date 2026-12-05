@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ## [Unveröffentlicht]
 
+## [Rust 0.10.0-alpha.14] – 2026-12-05
+
 ### Neu
 - **Parameternamen:** Die Seite „Maschinenparameter“ zeigt zu jeder Parameternummer den Namen (938 Namen, Software 7.07). Im Vergleich steht der Name hinter jeder geänderten Zeile. Neu ist die Liste „Parameter der Sicherung“ mit Suche nach Nummer oder Name. Die Namen stammen aus der Firmware-Analyse des Benutzers und sind fest eingebaut, ohne Abhängigkeit vom Emulator. Die Zuordnung ist an der Maschine noch nicht bestätigt (Prüfliste Nr. 56). Die Namen dienen nur der Anzeige, Daten und Schreibsperren bleiben unverändert.
 - **Prüfsummen rechnet DeckelLink selbst:** Beim Senden (DNC lokal, Nachladebetrieb und DNC extern) schließt DeckelLink jeden Programmteil mit `?` und der Prüfsumme ab, so wie die Steuerung sie berechnet. In der eigenen Datei muss also keine Prüfsumme stehen, auch `?` am Ende darf fehlen. Falsche Werte wie `0000` werden ersetzt. Das passiert auf einer Kopie, die Originaldatei bleibt unverändert. Die Bestätigung zeigt, was ergänzt wird. Passte eine echte Prüfsumme nicht zum Inhalt, steht dort zusätzlich ein Hinweis (Datei geändert oder beschädigt). Die Berechnung stimmt mit allen Sicherungen der FP2A überein.
