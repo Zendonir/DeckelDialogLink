@@ -140,15 +140,26 @@ impl<'a> DncProgramSender<'a> {
     }
 }
 
-/// Program data for the requested identification `ident` (`  %99`). A DIALOG 11 file whose
-/// heads name another program is renumbered on a copy when both names are program numbers;
-/// otherwise (e.g. `%TT` requested, `%10` in the file) the request is refused with a reason.
-/// Files without head lines are sent unchanged.
-pub fn adapt_program_name(ident: &str, data: &[u8]) -> Result<(Vec<u8>, Option<String>), String> {
-    let names = d11::program_names(data);
-    let Some(file_name) = names.first() else { return Ok((data.to_vec(), None)) };
+/// Program data for the requested identification `ident` (`  %99`), on a copy of `data`:
+/// every part of a DIALOG 11 file is closed with `?` and the checksum the control computes
+/// ([`d11::complete_checksums`]), and a file whose heads name another program is renumbered
+/// when both names are program numbers; otherwise (e.g. `%TT` requested, `%10` in the file)
+/// the request is refused with a reason. Files without head lines are sent unchanged. The
+/// lines say what was changed (for the protocol and the confirmation).
+pub fn adapt_program_name(ident: &str, data: &[u8]) -> Result<(Vec<u8>, Vec<String>), String> {
+    let completed = d11::complete_checksums(data);
+    let mut notes: Vec<String> = completed.notes.iter().map(|n| format!("Prüfsumme: {n}")).collect();
+    if completed.mismatched > 0 {
+        notes.push(format!(
+            "{} Prüfsumme(n) passten nicht zum Inhalt – Datei wurde nach dem Auslesen geändert oder ist beschädigt",
+            completed.mismatched
+        ));
+    }
+    let data = completed.data;
+    let names = d11::program_names(&data);
+    let Some(file_name) = names.first() else { return Ok((data, notes)) };
     let requested = d11::requested_name(ident);
-    let Some(requested) = requested.filter(|r| r != file_name) else { return Ok((data.to_vec(), None)) };
+    let Some(requested) = requested.filter(|r| r != file_name) else { return Ok((data, notes)) };
     if names.iter().any(|n| n != file_name) {
         return Err(format!("Datei enthält mehrere Programme ({}) – CNC fordert %{requested} an", names.join(", ")));
     }
@@ -156,9 +167,9 @@ pub fn adapt_program_name(ident: &str, data: &[u8]) -> Result<(Vec<u8>, Option<S
     if !numeric(file_name) || !numeric(&requested) {
         return Err(format!("CNC fordert %{requested} an, die Datei enthält %{file_name}"));
     }
-    let r = d11::renumber(data, file_name, &requested)?;
-    let line = format!("Programmnummer %{} → %{} angepasst ({} Prüfsummen neu berechnet)", r.from, r.to, r.parts);
-    Ok((r.data, Some(line)))
+    let r = d11::renumber(&data, file_name, &requested)?;
+    notes.push(format!("Programmnummer %{} → %{} angepasst ({} Prüfsummen neu berechnet)", r.from, r.to, r.parts));
+    Ok((r.data, notes))
 }
 
 fn run_send(
@@ -222,8 +233,8 @@ fn run_send(
                 // live renumbering: the CNC names the program it reads in (TDPP %99); the file
                 // heads (%10…) are adapted on a copy, checksums recomputed
                 let data = match adapt_program_name(&request.ident(), &payload.data) {
-                    Ok((data, line)) => {
-                        if let Some(line) = line {
+                    Ok((data, lines)) => {
+                        for line in lines {
                             note(link, line);
                         }
                         data
@@ -248,6 +259,8 @@ fn run_send(
                     for line in lines {
                         note(l, line);
                     }
+                    // the copy can be a few bytes longer (checksums added): progress ends at 100 %
+                    let bytes = bytes.min(payload.data.len());
                     let p = tracker.advance(bytes.saturating_sub(tracker.bytes_done), clock.monotonic());
                     l.emit(Event::Progress(p));
                 };
@@ -822,7 +835,9 @@ mod tests {
         assert_eq!(cnc.from_pc.last().map(String::as_str), Some("T FD"));
         let sent: Vec<u8> =
             cnc.from_pc.iter().filter_map(|m| m.strip_prefix("R PP")).flat_map(|m| m.as_bytes().to_vec()).collect();
-        assert_eq!(sent, data);
+        // the file had no `?` and checksum: the copy sent is closed like the control writes it
+        assert_eq!(sent, d11::complete_checksums(&data).data);
+        assert!(sent.ends_with(b"N20 M30\r\n?\r\n") || sent.windows(3).any(|w| w == b"\n?\r"));
         assert!(cnc.from_pc.iter().all(|m| m.len() <= 126));
     }
 
@@ -870,10 +885,14 @@ mod tests {
         let mut ok = file.clone();
         ok.extend_from_slice(crate::tooldb::d11_checksum(b"%10\r\nN10\r\n").as_bytes());
         ok.extend_from_slice(b"\r\n");
-        assert_eq!(adapt_program_name("  %10", &ok).unwrap(), (ok.clone(), None));
+        assert_eq!(adapt_program_name("  %10", &ok).unwrap(), (ok.clone(), Vec::new()));
         assert_eq!(adapt_program_name("  %5", b"N10 G0\r\n").unwrap().0, b"N10 G0\r\n");
         assert!(adapt_program_name("  %TT", &ok).unwrap_err().contains("%TT"));
-        assert!(adapt_program_name("  %99", &file).is_err());
-        assert!(adapt_program_name("  %99", &ok).unwrap().1.unwrap().contains("%10 → %99"));
+        // missing checksum: added on the copy, then renumbered
+        let (data, notes) = adapt_program_name("  %99", &file).unwrap();
+        assert!(notes.iter().any(|l| l.contains("ergänzt")), "{notes:?}");
+        assert!(data.starts_with(b"%99\r\n"));
+        assert!(d11::complete_checksums(&data).notes.is_empty());
+        assert!(adapt_program_name("  %99", &ok).unwrap().1.iter().any(|l| l.contains("%10 → %99")));
     }
 }

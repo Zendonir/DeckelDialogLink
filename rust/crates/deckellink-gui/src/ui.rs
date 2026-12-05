@@ -1638,6 +1638,27 @@ fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack:
     for note in &payload.applied {
         ui.label(RichText::new(format!("Aufbereitung: {note}")).color(DIM));
     }
+    if app.profile.protocol.is_lsv2() {
+        // what DeckelLink completes on the copy it sends (checksums, program number)
+        let ident = held.as_ref().map(|h| String::from_utf8_lossy(h.request.get(4..).unwrap_or_default()).into_owned());
+        let adapted =
+            deckellink_core::transfer::dnc_transfer::adapt_program_name(ident.as_deref().unwrap_or(""), &payload.data);
+        match adapted {
+            Ok((_, notes)) if !notes.is_empty() => {
+                let warn = notes.iter().any(|n| n.contains("passten nicht"));
+                let tone = if warn { Tone::Warn } else { Tone::Info };
+                message(ui, tone, "Wird beim Senden ergänzt (Kopie, Originaldatei bleibt unverändert)", |ui| {
+                    for note in &notes {
+                        ui.label(format!("- {note}"));
+                    }
+                });
+            }
+            Ok(_) => {}
+            Err(reason) => message(ui, Tone::Error, "Nicht sendbar", |ui| {
+                ui.label(reason);
+            }),
+        }
+    }
     if payload.appended_program_end {
         message(ui, Tone::Warn, "Programmende wird auf Ihre Bestätigung hin ergänzt.", |_| {});
     }
@@ -1684,8 +1705,8 @@ fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack:
             });
             ui.label(
                 "Programmnummer: Fordert die CNC eine andere Nummer an als im Dateikopf steht (z. B. %99 statt \
-                 %10), passt DeckelLink die Kopfzeilen beim Senden an und berechnet die Prüfsummen neu. Die \
-                 Originaldatei bleibt unverändert; stimmt eine Prüfsumme der Datei nicht, wird abgelehnt.",
+                 %10), passt DeckelLink die Kopfzeilen beim Senden an. Prüfsummen: DeckelLink berechnet sie \
+                 beim Senden selbst und ergänzt fehlende „?“-Zeilen. Die Originaldatei bleibt unverändert.",
             );
         });
     }

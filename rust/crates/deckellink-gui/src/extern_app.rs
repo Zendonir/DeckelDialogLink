@@ -478,7 +478,7 @@ impl DeckelApp {
     }
 
     /// Job of a confirmed dialog, or a German reason why it cannot run.
-    fn dialog_job(&self, dialog: &ExternDialog) -> Result<ExternJob, String> {
+    fn dialog_job(&mut self, dialog: &ExternDialog) -> Result<ExternJob, String> {
         match dialog {
             ExternDialog::Send { path, to } => {
                 let to = &typed_program(to);
@@ -535,14 +535,19 @@ impl DeckelApp {
 
     /// Checked and prepared data of a PC file for program `to` (head and checksums adapted;
     /// the file itself is not changed).
-    fn prepared(&self, path: &Path, to: &str) -> Result<Vec<u8>, String> {
+    /// Send data of `path` as `%to` (copy: checksums completed, program number adapted); what
+    /// was changed is logged.
+    fn prepared(&mut self, path: &Path, to: &str) -> Result<Vec<u8>, String> {
         let original = std::fs::read(path).map_err(|e| format!("Datei nicht lesbar: {e}"))?;
         let program = LoadedProgram::new(path.to_path_buf(), original, &self.profile, false);
         let payload = program.payload.ok_or_else(|| {
             format!("Datei nicht sendefertig: {}", program.transform_error.unwrap_or_else(|| "Prüffehler".into()))
         })?;
-        let (data, _) =
+        let (data, notes) =
             deckellink_core::transfer::dnc_transfer::adapt_program_name(&format!("  %{to}"), &payload.data)?;
+        for note in notes {
+            self.log.info(format!("DNC extern: %{to}: {note}"));
+        }
         Ok(data)
     }
 

@@ -30,6 +30,7 @@ Das Profil `dialog11_lsv2_7e1` ist deshalb auf 9600 Baud gestellt (Gerät 6). F�
 - Maschinenparameter: Gruppen `%MPGnn (Name)`, 23 Gruppen.
 - Die gesamte Ausgabe endet mit `EOT`. Programme enthalten nicht zwingend `M30`; `EOT` gilt deshalb beim Empfang als vollständiges Ende.
 - **Prüfsumme:** 16-Bit-Summe aller Zeichen vom `%` der Kennung bis vor die Zeile `?`, **ohne CR, LF und Leerzeichen**, als 4 Hex-Ziffern. Nachgerechnet an allen 26 Dateien der Ausgaben vom 03.12.2026 (Programm-Vorspann, Programm, Werkzeugdatei, 23 Maschinendaten-Gruppen) – alle stimmen. DeckelLink ergänzt `?` und Prüfsumme beim Erzeugen einer Werkzeugdatei. Ob die Steuerung eine so erzeugte Datei annimmt, ist noch nicht geprüft.
+- **Prüfsummen beim Senden (ab 0.10.0-alpha.14):** Die Prüfsumme muss nicht in der Datei stehen. DeckelLink schließt beim Senden über DNC lokal und DNC extern jeden Teil (`%9999`, `%9999*%` …) auf einer Kopie mit `?` und der richtig berechneten Prüfsumme ab. Fehlende Zeilen werden ergänzt, falsche wie `0000` ersetzt. Passt eine vorhandene Prüfsumme (nicht `0000`) nicht zum Inhalt, zeigt die Bestätigung einen Hinweis: Die Datei wurde nach dem Auslesen geändert oder ist beschädigt. Die Originaldatei bleibt unverändert. Einen Kopf mit `+%` statt `*%` ändert DeckelLink nicht, weil unklar ist, was `+%` bedeutet (Prüfliste Nr. 54).
 
 **LSV2 über Gerät 6 (Debug-Mitschnitt 12:43):**
 

@@ -85,6 +85,103 @@ pub fn program_names(data: &[u8]) -> Vec<String> {
     lines(data).iter().filter_map(|l| head_name(l)).map(|n| String::from_utf8_lossy(n).into_owned()).collect()
 }
 
+/// Result of [`complete_checksums`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Completed {
+    pub data: Vec<u8>,
+    /// What was added or recomputed, one German line per part (empty = file was complete).
+    pub notes: Vec<String>,
+    /// Checksums that were given but did not match (the file was changed after the output of
+    /// the control or is damaged): shown to the operator before sending.
+    pub mismatched: usize,
+}
+
+fn is_checksum(line: &[u8]) -> bool {
+    let t = trimmed(line);
+    t.len() == 4 && t.iter().all(u8::is_ascii_hexdigit)
+}
+
+/// Close every part of a DIALOG 11 file with `?` and the checksum the control computes
+/// (observed: sum over the part from `%` to before `?` without CR, LF and spaces). Missing
+/// `?`/checksum lines are added, wrong checksums (e.g. `0000` written by hand) replaced. Works
+/// on a copy; data without head lines is returned unchanged.
+pub fn complete_checksums(data: &[u8]) -> Completed {
+    let all = lines(data);
+    if !all.iter().any(|l| head_name(l).is_some()) {
+        return Completed { data: data.to_vec(), ..Completed::default() };
+    }
+    let eol: &[u8] = if data.windows(2).any(|w| w == b"\r\n") { b"\r\n" } else { b"\n" };
+    let mut done = Completed { data: Vec::with_capacity(data.len() + 16), ..Completed::default() };
+    // open part: (head label, bytes for the checksum)
+    let mut part: Option<(String, Vec<u8>)> = None;
+    let mut expect: Option<(String, String)> = None; // (label, computed) after a `?` line
+    let close = |out: &mut Completed, label: &str, body: &[u8]| {
+        let sum = d11_checksum(body);
+        out.data.extend_from_slice(b"?");
+        out.data.extend_from_slice(eol);
+        out.data.extend_from_slice(sum.as_bytes());
+        out.data.extend_from_slice(eol);
+        out.notes.push(format!("{label}: „?“ und Prüfsumme {sum} ergänzt"));
+    };
+    for line in all {
+        if let Some((label, computed)) = expect.take() {
+            if is_checksum(line) {
+                let given = String::from_utf8_lossy(trimmed(line)).to_uppercase();
+                if given != computed {
+                    if given != "0000" {
+                        done.mismatched += 1;
+                    }
+                    done.notes.push(format!("{label}: Prüfsumme {given} → {computed}"));
+                }
+                done.data.extend_from_slice(computed.as_bytes());
+                done.data.extend_from_slice(line.get(trimmed(line).len()..).unwrap_or_default());
+                continue;
+            }
+            done.data.extend_from_slice(computed.as_bytes());
+            done.data.extend_from_slice(eol);
+            done.notes.push(format!("{label}: Prüfsumme {computed} ergänzt"));
+        }
+        let end_of_part = head_name(line).is_some() || trimmed(line).starts_with(b"\x04");
+        if end_of_part {
+            if let Some((label, body)) = part.take() {
+                close(&mut done, &label, &body);
+            }
+        }
+        if head_name(line).is_some() {
+            let label = String::from_utf8_lossy(trimmed(line)).split(' ').next().unwrap_or_default().to_string();
+            part = Some((label, line.to_vec()));
+            done.data.extend_from_slice(line);
+            continue;
+        }
+        if trimmed(line) == b"?" {
+            if let Some((label, body)) = part.take() {
+                expect = Some((label, d11_checksum(&body)));
+            }
+            done.data.extend_from_slice(line);
+            if !line.ends_with(b"\n") {
+                done.data.extend_from_slice(eol);
+            }
+            continue;
+        }
+        if let Some((_, body)) = part.as_mut() {
+            body.extend_from_slice(line);
+        }
+        done.data.extend_from_slice(line);
+    }
+    if let Some((label, computed)) = expect.take() {
+        done.data.extend_from_slice(computed.as_bytes());
+        done.data.extend_from_slice(eol);
+        done.notes.push(format!("{label}: Prüfsumme {computed} ergänzt"));
+    }
+    if let Some((label, body)) = part.take() {
+        if !done.data.ends_with(b"\n") {
+            done.data.extend_from_slice(eol);
+        }
+        close(&mut done, &label, &body);
+    }
+    done
+}
+
 /// Result of [`renumber`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Renumbered {
@@ -165,6 +262,34 @@ mod tests {
     /// Program 10 in the structure output by the FP2A on 2026-12-03 (block lines shortened).
     const P10: &[u8] = b"\r\n\r\n%10   ( -D11-000028- - - )\r\n?\r\n0388\r\n\r\n%10*T   ( - -000000- - - )\r\n?\r\n0356\r\n\r\n\
 %10*P   ( - -000000- - - )\r\n?\r\n0352\r\n\r\n%10*%   ( -D11-000028- - - )\r\nN10 G54\r\nN20 G0 X10\r\n?\r\n0716\r\n\x04";
+
+    #[test]
+    fn checksums_are_completed_like_the_control_writes_them() {
+        // complete file of the control: unchanged
+        let ok = complete_checksums(P10);
+        assert_eq!(ok.data, P10);
+        assert!(ok.notes.is_empty());
+        // `0000` written by hand and a part without `?`: completed, no mismatch warning
+        let hand =
+            b"%10   ( -D11-000028- - - )\r\n?\r\n0000\r\n\r\n%10*%   ( -D11-000028- - - )\r\nN10 G54\r\nN20 G0 X10\r\n";
+        let done = complete_checksums(hand);
+        assert_eq!(done.mismatched, 0);
+        assert_eq!(done.notes.len(), 2, "{:?}", done.notes);
+        let again = complete_checksums(&done.data);
+        assert!(again.notes.is_empty(), "{:?} {}", again.notes, String::from_utf8_lossy(&done.data));
+        assert!(done.data.ends_with(b"N20 G0 X10\r\n?\r\n0716\r\n"), "{}", String::from_utf8_lossy(&done.data));
+        // a wrong, non-zero checksum is replaced and reported
+        let wrong = String::from_utf8_lossy(P10).replace("0716", "0717");
+        let fixed = complete_checksums(wrong.as_bytes());
+        assert_eq!(fixed.mismatched, 1);
+        assert_eq!(fixed.data, P10);
+        // `?` without a checksum line, file end with EOT
+        let no_sum = complete_checksums(b"%10   ( - )\r\nN10 G0\r\n?\r\n\x04");
+        assert_eq!(no_sum.notes.len(), 1);
+        assert!(complete_checksums(&no_sum.data).notes.is_empty());
+        // no D11 heads: untouched
+        assert_eq!(complete_checksums(b"N10 G0\r\n").data, b"N10 G0\r\n");
+    }
 
     #[test]
     fn names() {
