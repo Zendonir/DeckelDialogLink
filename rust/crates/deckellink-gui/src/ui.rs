@@ -10,7 +10,8 @@ use deckellink_core::appdata::ConnectionKind;
 use deckellink_core::error::UserFacingError;
 use deckellink_core::model::VerificationStatus;
 use deckellink_core::nc::{Finding, Severity};
-use deckellink_core::parameters::fileformat::check_checksums;
+use deckellink_core::parameters::fileformat::{check_checksums, decode_ascii};
+use deckellink_core::parameters::names;
 use deckellink_core::parameters::{ParameterDiff, PARAMETER_WRITE_NOTICE, WRITE_CONFIRMATION_PHRASE};
 use deckellink_core::profile::safety_warnings;
 use deckellink_core::transfer::{Direction, SendState};
@@ -1041,9 +1042,65 @@ fn diff_view(ui: &mut Ui, title: &str, diff: &ParameterDiff) {
                 } else {
                     DIM
                 };
-                ui.label(RichText::new(line).color(color));
+                ui.label(RichText::new(names::annotate(line)).color(color));
             }
         });
+    });
+}
+
+/// Parameters of the backup (else of the chosen file) with their names, filterable.
+fn parameter_list(app: &mut DeckelApp, ui: &mut Ui) {
+    let source = match (&app.param.backup, &app.param.candidate) {
+        (Some(backup), _) => Some(("Sicherung", decode_ascii(&backup.data))),
+        (None, Some(candidate)) => Some(("Parameterdatei", decode_ascii(&candidate.data))),
+        (None, None) => None,
+    };
+    let Some((origin, text)) = source else { return };
+    let filter = app.param.filter.trim().to_lowercase();
+    let rows: Vec<(String, String)> = text
+        .lines()
+        .filter_map(|line| {
+            let number = names::line_number(line)?;
+            let name = names::parameter_name(number).map(|n| n.german).unwrap_or("–");
+            let hit =
+                filter.is_empty() || line.to_lowercase().contains(&filter) || name.to_lowercase().contains(&filter);
+            hit.then(|| (line.trim_end().to_string(), name.to_string()))
+        })
+        .collect();
+    screen_box(ui, &format!("Parameter der {origin} ({} angezeigt)", rows.len()), |ui| {
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Suche:").monospace().color(DIM));
+            ui.add(
+                egui::TextEdit::singleline(&mut app.param.filter)
+                    .hint_text("Nummer oder Name, z. B. 01009 oder Vorschub")
+                    .desired_width(320.0),
+            );
+        });
+        ui.label(
+            RichText::new(format!(
+                "Namen aus der Firmware-Analyse (Software 7.07, {} Namen) – Zuordnung nicht an der Maschine bestätigt, nur zur Orientierung.",
+                names::known_names()
+            ))
+            .color(DIM),
+        );
+        let row_height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+        ScrollArea::vertical().max_height(320.0).id_salt("param-list").show_rows(
+            ui,
+            row_height,
+            rows.len(),
+            |ui, range| {
+                ui.set_width(ui.available_width());
+                for (line, name) in rows.get(range).unwrap_or_default() {
+                    ui.horizontal(|ui| {
+                        ui.add_sized(
+                            [220.0, row_height],
+                            egui::Label::new(RichText::new(line).monospace().color(TEXT)).truncate(),
+                        );
+                        ui.label(RichText::new(name).color(CYAN));
+                    });
+                }
+            },
+        );
     });
 }
 
@@ -1128,6 +1185,7 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
     if let Some((title, diff)) = app.param.diff.clone() {
         diff_view(ui, &title, &diff);
     }
+    parameter_list(app, ui);
     screen_box(ui, &format!("Gespeicherte Parametersätze ({})", app.param.sets.len()), |ui| {
         egui::Grid::new("param-sets").num_columns(4).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
             for set in app.param.sets.clone() {

@@ -8,6 +8,8 @@ An einer FP2A (Maschine 2819-1110, Softwarestand 4.274) wurden folgende Punkte a
 
 **Softwarestand geändert (Angabe des Benutzers, 05.12.2026):** Die Maschine läuft inzwischen mit **7.07**. Beobachtungen vor dem Wechsel gelten für 4.274. Parametersicherungen aus 4.274 passen nicht zum neuen Stand; die Schreibsperre lehnt sie deshalb ab (gewollt). Für das Schreiben von Parametern zuerst eine neue Sicherung mit 7.07 auslesen.
 
+**Parameternamen:** DeckelLink kennt 938 Parameternamen aus den MP-Deskriptoren der Firmware 7.07 (statische Analyse der EPROMs durch den Benutzer). Sie sind fest eingebaut und werden nur angezeigt. Die Zuordnung ist nicht an der Maschine geprüft (Prüfliste Nr. 56).
+
 **KONFIG I/O (abgelesen):**
 
 | Gerät | Bezeichnung | Baud | Daten | Stopp | Parität | Protokoll |

@@ -18,6 +18,7 @@
 pub mod archive;
 pub mod difflib;
 pub mod fileformat;
+pub mod names;
 pub mod transfer;
 
 use std::cmp::Reverse;

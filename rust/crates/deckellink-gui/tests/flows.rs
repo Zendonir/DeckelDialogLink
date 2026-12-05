@@ -213,6 +213,10 @@ fn parameter_write_needs_every_lock() {
     h.wait_idle();
     assert!(h.app.param.backup.is_some(), "{:?}", h.app.param.status);
     assert!(h.app.param.diff.is_some(), "diff against the backup is shown");
+    // the parameter list with names is drawn and filtered (display only)
+    h.app.param.filter = "01001".into();
+    h.frame();
+    h.app.param.filter.clear();
     assert!(h.app.parameter_gate().reasons.iter().any(|r| r.contains("nicht freigeschaltet")));
 
     h.act(Action::ParamRequestUnlock);

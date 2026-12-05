@@ -1,0 +1,941 @@
+# Machine parameter names from the MP descriptors of the DIALOG 11 firmware
+# (static ROM analysis by the user, 7.07; 4.274 only where 7.07 has no text).
+# number<TAB>software<TAB>German<TAB>English
+00001	7.07	Maximalgeschwindigkeit Maschine	Machine's maximal speed
+00002	7.07	geometrische Kreistoleranz	geometric circle tolerance
+00003	7.07	dynamische Eckentoleranz	dynamic corner tolerance
+00004	7.07	Online Diagnose	Online diagnosis
+00005	7.07	Messtastererkennung 0=ja/1=nein	Meas.probe recognition 0=yes/1=no
+01000	7.07	Achsname	Name axis
+01001	7.07	Geberanschluss	Transmitter connection
+01002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+01003	7.07	Achsenart	Axes type
+01004	7.07	Messystembewertung	Evaluation measuring sys.
+01005	7.07	Geberart	Mode sist.transmitter
+01006	7.07	Zaehlrichtung	Counting direction
+01007	7.07	Sollwertpolaritaet	Nominal value polarity
+01008	7.07	Aufloesungsfaktor	Resolution factor
+01009	7.07	Inkremente / Umlauf	Increment / rotation
+01010	7.07	GA-Faktor	GA-Factor
+01011	7.07	Referenzpunktverschiebung	Offset ref.point
+01012	7.07	Achsensimulation	Axes simulation
+01100	7.07	Lageregelung Handfahren	Position control manual mode
+01101	7.07	Zaehlart modulo	Counting mode module
+01102	7.07	KV-Lage-Regelung	KV-pos. control
+01103	7.07	KV-Bahn-Regelung	KV-contour control
+01104	7.07	Klemmtoleranz	Clamping tolerance
+01105	7.07	Lagetoleranz	Position control tolerance
+01106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+01107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+01108	7.07	Endschalter +	Limit switch +
+01109	7.07	Endschalter -	Limit switch -
+01110	7.07	Autooffset	Auto offset
+01111	7.07	Kompensation	Compensation
+01112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+01113	7.07	Geberverschmutzung	Transmitter dirt
+01114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+01200	7.07	F-Max	F-Max
+01201	7.07	F-Min	F-Min
+01202	7.07	U-Max	U-Max
+01203	7.07	Hochlaufzeit	Rise time
+01204	7.07	Beschleunigung 1	Acceleration 1
+01205	7.07	Beschleunigung 2	Acceleration 2
+01206	7.07	Beschleunigung 3	Acceleration 3
+01207	7.07	Beschleunigung 4	Acceleration 4
+01208	7.07	Beschleunigung 5	Acceleration 5
+01209	7.07	Beschleunigung 6	Acceleration 6
+01210	7.07	Geschwindigkeit 1	Speed 1
+01211	7.07	Geschwindigkeit 2	Speed 2
+01212	7.07	Geschwindigkeit 3	Speed 3
+01213	7.07	Geschwindigkeit 4	Speed 4
+01214	7.07	Verrundungsfunktion	Round-off function
+01999	7.07	Kompensationstabelle	Compensation table
+02000	7.07	Achsname	Name axis
+02001	7.07	Geberanschluss	Transmitter connection
+02002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+02003	7.07	Achsenart	Axes type
+02004	7.07	Messystembewertung	Evaluation measuring sys.
+02005	7.07	Geberart	Mode sist.transmitter
+02006	7.07	Zaehlrichtung	Counting direction
+02007	7.07	Sollwertpolaritaet	Nominal value polarity
+02008	7.07	Aufloesungsfaktor	Resolution factor
+02009	7.07	Inkremente / Umlauf	Increment / rotation
+02010	7.07	GA-Faktor	GA-Factor
+02011	7.07	Referenzpunktverschiebung	Offset ref.point
+02012	7.07	Achsensimulation	Axes simulation
+02100	7.07	Lageregelung Handfahren	Position control manual mode
+02101	7.07	Zaehlart modulo	Counting mode module
+02102	7.07	KV-Lage-Regelung	KV-pos. control
+02103	7.07	KV-Bahn-Regelung	KV-contour control
+02104	7.07	Klemmtoleranz	Clamping tolerance
+02105	7.07	Lagetoleranz	Position control tolerance
+02106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+02107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+02108	7.07	Endschalter +	Limit switch +
+02109	7.07	Endschalter -	Limit switch -
+02110	7.07	Autooffset	Auto offset
+02111	7.07	Kompensation	Compensation
+02112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+02113	7.07	Geberverschmutzung	Transmitter dirt
+02114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+02200	7.07	F-Max	F-Max
+02201	7.07	F-Min	F-Min
+02202	7.07	U-Max	U-Max
+02203	7.07	Hochlaufzeit	Rise time
+02204	7.07	Beschleunigung 1	Acceleration 1
+02205	7.07	Beschleunigung 2	Acceleration 2
+02206	7.07	Beschleunigung 3	Acceleration 3
+02207	7.07	Beschleunigung 4	Acceleration 4
+02208	7.07	Beschleunigung 5	Acceleration 5
+02209	7.07	Beschleunigung 6	Acceleration 6
+02210	7.07	Geschwindigkeit 1	Speed 1
+02211	7.07	Geschwindigkeit 2	Speed 2
+02212	7.07	Geschwindigkeit 3	Speed 3
+02213	7.07	Geschwindigkeit 4	Speed 4
+02214	7.07	Verrundungsfunktion	Round-off function
+02999	7.07	Kompensationstabelle	Compensation table
+03000	7.07	Achsname	Name axis
+03001	7.07	Geberanschluss	Transmitter connection
+03002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+03003	7.07	Achsenart	Axes type
+03004	7.07	Messystembewertung	Evaluation measuring sys.
+03005	7.07	Geberart	Mode sist.transmitter
+03006	7.07	Zaehlrichtung	Counting direction
+03007	7.07	Sollwertpolaritaet	Nominal value polarity
+03008	7.07	Aufloesungsfaktor	Resolution factor
+03009	7.07	Inkremente / Umlauf	Increment / rotation
+03010	7.07	GA-Faktor	GA-Factor
+03011	7.07	Referenzpunktverschiebung	Offset ref.point
+03012	7.07	Achsensimulation	Axes simulation
+03100	7.07	Lageregelung Handfahren	Position control manual mode
+03101	7.07	Zaehlart modulo	Counting mode module
+03102	7.07	KV-Lage-Regelung	KV-pos. control
+03103	7.07	KV-Bahn-Regelung	KV-contour control
+03104	7.07	Klemmtoleranz	Clamping tolerance
+03105	7.07	Lagetoleranz	Position control tolerance
+03106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+03107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+03108	7.07	Endschalter +	Limit switch +
+03109	7.07	Endschalter -	Limit switch -
+03110	7.07	Autooffset	Auto offset
+03111	7.07	Kompensation	Compensation
+03112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+03113	7.07	Geberverschmutzung	Transmitter dirt
+03114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+03200	7.07	F-Max	F-Max
+03201	7.07	F-Min	F-Min
+03202	7.07	U-Max	U-Max
+03203	7.07	Hochlaufzeit	Rise time
+03204	7.07	Beschleunigung 1	Acceleration 1
+03205	7.07	Beschleunigung 2	Acceleration 2
+03206	7.07	Beschleunigung 3	Acceleration 3
+03207	7.07	Beschleunigung 4	Acceleration 4
+03208	7.07	Beschleunigung 5	Acceleration 5
+03209	7.07	Beschleunigung 6	Acceleration 6
+03210	7.07	Geschwindigkeit 1	Speed 1
+03211	7.07	Geschwindigkeit 2	Speed 2
+03212	7.07	Geschwindigkeit 3	Speed 3
+03213	7.07	Geschwindigkeit 4	Speed 4
+03214	7.07	Verrundungsfunktion	Round-off function
+03999	7.07	Kompensationstabelle	Compensation table
+04000	7.07	Achsname	Name axis
+04001	7.07	Geberanschluss	Transmitter connection
+04002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+04003	7.07	Achsenart	Axes type
+04004	7.07	Messystembewertung	Evaluation measuring sys.
+04005	7.07	Geberart	Mode sist.transmitter
+04006	7.07	Zaehlrichtung	Counting direction
+04007	7.07	Sollwertpolaritaet	Nominal value polarity
+04008	7.07	Aufloesungsfaktor	Resolution factor
+04009	7.07	Inkremente / Umlauf	Increment / rotation
+04010	7.07	GA-Faktor	GA-Factor
+04011	7.07	Referenzpunktverschiebung	Offset ref.point
+04012	7.07	Achsensimulation	Axes simulation
+04100	7.07	Lageregelung Handfahren	Position control manual mode
+04101	7.07	Zaehlart modulo	Counting mode module
+04102	7.07	KV-Lage-Regelung	KV-pos. control
+04103	7.07	KV-Bahn-Regelung	KV-contour control
+04104	7.07	Klemmtoleranz	Clamping tolerance
+04105	7.07	Lagetoleranz	Position control tolerance
+04106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+04107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+04108	7.07	Endschalter +	Limit switch +
+04109	7.07	Endschalter -	Limit switch -
+04110	7.07	Autooffset	Auto offset
+04111	7.07	Kompensation	Compensation
+04112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+04113	7.07	Geberverschmutzung	Transmitter dirt
+04114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+04200	7.07	F-Max	F-Max
+04201	7.07	F-Min	F-Min
+04202	7.07	U-Max	U-Max
+04203	7.07	Hochlaufzeit	Rise time
+04204	7.07	Beschleunigung 1	Acceleration 1
+04205	7.07	Beschleunigung 2	Acceleration 2
+04206	7.07	Beschleunigung 3	Acceleration 3
+04207	7.07	Beschleunigung 4	Acceleration 4
+04208	7.07	Beschleunigung 5	Acceleration 5
+04209	7.07	Beschleunigung 6	Acceleration 6
+04210	7.07	Geschwindigkeit 1	Speed 1
+04211	7.07	Geschwindigkeit 2	Speed 2
+04212	7.07	Geschwindigkeit 3	Speed 3
+04213	7.07	Geschwindigkeit 4	Speed 4
+04214	7.07	Verrundungsfunktion	Round-off function
+04999	7.07	Kompensationstabelle	Compensation table
+05000	7.07	Achsname	Name axis
+05001	7.07	Geberanschluss	Transmitter connection
+05002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+05003	7.07	Achsenart	Axes type
+05004	7.07	Messystembewertung	Evaluation measuring sys.
+05005	7.07	Geberart	Mode sist.transmitter
+05006	7.07	Zaehlrichtung	Counting direction
+05007	7.07	Sollwertpolaritaet	Nominal value polarity
+05008	7.07	Aufloesungsfaktor	Resolution factor
+05009	7.07	Inkremente / Umlauf	Increment / rotation
+05010	7.07	GA-Faktor	GA-Factor
+05011	7.07	Referenzpunktverschiebung	Offset ref.point
+05012	7.07	Achsensimulation	Axes simulation
+05100	7.07	Lageregelung Handfahren	Position control manual mode
+05101	7.07	Zaehlart modulo	Counting mode module
+05102	7.07	KV-Lage-Regelung	KV-pos. control
+05103	7.07	KV-Bahn-Regelung	KV-contour control
+05104	7.07	Klemmtoleranz	Clamping tolerance
+05105	7.07	Lagetoleranz	Position control tolerance
+05106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+05107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+05108	7.07	Endschalter +	Limit switch +
+05109	7.07	Endschalter -	Limit switch -
+05110	7.07	Autooffset	Auto offset
+05111	7.07	Kompensation	Compensation
+05112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+05113	7.07	Geberverschmutzung	Transmitter dirt
+05114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+05200	7.07	F-Max	F-Max
+05201	7.07	F-Min	F-Min
+05202	7.07	U-Max	U-Max
+05203	7.07	Hochlaufzeit	Rise time
+05204	7.07	Beschleunigung 1	Acceleration 1
+05205	7.07	Beschleunigung 2	Acceleration 2
+05206	7.07	Beschleunigung 3	Acceleration 3
+05207	7.07	Beschleunigung 4	Acceleration 4
+05208	7.07	Beschleunigung 5	Acceleration 5
+05209	7.07	Beschleunigung 6	Acceleration 6
+05210	7.07	Geschwindigkeit 1	Speed 1
+05211	7.07	Geschwindigkeit 2	Speed 2
+05212	7.07	Geschwindigkeit 3	Speed 3
+05213	7.07	Geschwindigkeit 4	Speed 4
+05214	7.07	Verrundungsfunktion	Round-off function
+05999	7.07	Kompensationstabelle	Compensation table
+06000	7.07	Achsname	Name axis
+06001	7.07	Geberanschluss	Transmitter connection
+06002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+06003	7.07	Achsenart	Axes type
+06004	7.07	Messystembewertung	Evaluation measuring sys.
+06005	7.07	Geberart	Mode sist.transmitter
+06006	7.07	Zaehlrichtung	Counting direction
+06007	7.07	Sollwertpolaritaet	Nominal value polarity
+06008	7.07	Aufloesungsfaktor	Resolution factor
+06009	7.07	Inkremente / Umlauf	Increment / rotation
+06010	7.07	GA-Faktor	GA-Factor
+06011	7.07	Referenzpunktverschiebung	Offset ref.point
+06012	7.07	Achsensimulation	Axes simulation
+06100	7.07	Lageregelung Handfahren	Position control manual mode
+06101	7.07	Zaehlart modulo	Counting mode module
+06102	7.07	KV-Lage-Regelung	KV-pos. control
+06103	7.07	KV-Bahn-Regelung	KV-contour control
+06104	7.07	Klemmtoleranz	Clamping tolerance
+06105	7.07	Lagetoleranz	Position control tolerance
+06106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+06107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+06108	7.07	Endschalter +	Limit switch +
+06109	7.07	Endschalter -	Limit switch -
+06110	7.07	Autooffset	Auto offset
+06111	7.07	Kompensation	Compensation
+06112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+06113	7.07	Geberverschmutzung	Transmitter dirt
+06114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+06200	7.07	F-Max	F-Max
+06201	7.07	F-Min	F-Min
+06202	7.07	U-Max	U-Max
+06203	7.07	Hochlaufzeit	Rise time
+06204	7.07	Beschleunigung 1	Acceleration 1
+06205	7.07	Beschleunigung 2	Acceleration 2
+06206	7.07	Beschleunigung 3	Acceleration 3
+06207	7.07	Beschleunigung 4	Acceleration 4
+06208	7.07	Beschleunigung 5	Acceleration 5
+06209	7.07	Beschleunigung 6	Acceleration 6
+06210	7.07	Geschwindigkeit 1	Speed 1
+06211	7.07	Geschwindigkeit 2	Speed 2
+06212	7.07	Geschwindigkeit 3	Speed 3
+06213	7.07	Geschwindigkeit 4	Speed 4
+06214	7.07	Verrundungsfunktion	Round-off function
+06999	7.07	Kompensationstabelle	Compensation table
+07000	7.07	Achsname	Name axis
+07001	7.07	Geberanschluss	Transmitter connection
+07002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+07003	7.07	Achsenart	Axes type
+07004	7.07	Messystembewertung	Evaluation measuring sys.
+07005	7.07	Geberart	Mode sist.transmitter
+07006	7.07	Zaehlrichtung	Counting direction
+07007	7.07	Sollwertpolaritaet	Nominal value polarity
+07008	7.07	Aufloesungsfaktor	Resolution factor
+07009	7.07	Inkremente / Umlauf	Increment / rotation
+07010	7.07	GA-Faktor	GA-Factor
+07011	7.07	Referenzpunktverschiebung	Offset ref.point
+07012	7.07	Achsensimulation	Axes simulation
+07100	7.07	Lageregelung Handfahren	Position control manual mode
+07101	7.07	Zaehlart modulo	Counting mode module
+07102	7.07	KV-Lage-Regelung	KV-pos. control
+07103	7.07	KV-Bahn-Regelung	KV-contour control
+07104	7.07	Klemmtoleranz	Clamping tolerance
+07105	7.07	Lagetoleranz	Position control tolerance
+07106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+07107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+07108	7.07	Endschalter +	Limit switch +
+07109	7.07	Endschalter -	Limit switch -
+07110	7.07	Autooffset	Auto offset
+07111	7.07	Kompensation	Compensation
+07112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+07113	7.07	Geberverschmutzung	Transmitter dirt
+07114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+07200	7.07	F-Max	F-Max
+07201	7.07	F-Min	F-Min
+07202	7.07	U-Max	U-Max
+07203	7.07	Hochlaufzeit	Rise time
+07204	7.07	Beschleunigung 1	Acceleration 1
+07205	7.07	Beschleunigung 2	Acceleration 2
+07206	7.07	Beschleunigung 3	Acceleration 3
+07207	7.07	Beschleunigung 4	Acceleration 4
+07208	7.07	Beschleunigung 5	Acceleration 5
+07209	7.07	Beschleunigung 6	Acceleration 6
+07210	7.07	Geschwindigkeit 1	Speed 1
+07211	7.07	Geschwindigkeit 2	Speed 2
+07212	7.07	Geschwindigkeit 3	Speed 3
+07213	7.07	Geschwindigkeit 4	Speed 4
+07214	7.07	Verrundungsfunktion	Round-off function
+07999	7.07	Kompensationstabelle	Compensation table
+08000	7.07	Achsname	Name axis
+08001	7.07	Geberanschluss	Transmitter connection
+08002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+08003	7.07	Achsenart	Axes type
+08004	7.07	Messystembewertung	Evaluation measuring sys.
+08005	7.07	Geberart	Mode sist.transmitter
+08006	7.07	Zaehlrichtung	Counting direction
+08007	7.07	Sollwertpolaritaet	Nominal value polarity
+08008	7.07	Aufloesungsfaktor	Resolution factor
+08009	7.07	Inkremente / Umlauf	Increment / rotation
+08010	7.07	GA-Faktor	GA-Factor
+08011	7.07	Referenzpunktverschiebung	Offset ref.point
+08012	7.07	Achsensimulation	Axes simulation
+08100	7.07	Lageregelung Handfahren	Position control manual mode
+08101	7.07	Zaehlart modulo	Counting mode module
+08102	7.07	KV-Lage-Regelung	KV-pos. control
+08103	7.07	KV-Bahn-Regelung	KV-contour control
+08104	7.07	Klemmtoleranz	Clamping tolerance
+08105	7.07	Lagetoleranz	Position control tolerance
+08106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+08107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+08108	7.07	Endschalter +	Limit switch +
+08109	7.07	Endschalter -	Limit switch -
+08110	7.07	Autooffset	Auto offset
+08111	7.07	Kompensation	Compensation
+08112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+08113	7.07	Geberverschmutzung	Transmitter dirt
+08114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+08200	7.07	F-Max	F-Max
+08201	7.07	F-Min	F-Min
+08202	7.07	U-Max	U-Max
+08203	7.07	Hochlaufzeit	Rise time
+08204	7.07	Beschleunigung 1	Acceleration 1
+08205	7.07	Beschleunigung 2	Acceleration 2
+08206	7.07	Beschleunigung 3	Acceleration 3
+08207	7.07	Beschleunigung 4	Acceleration 4
+08208	7.07	Beschleunigung 5	Acceleration 5
+08209	7.07	Beschleunigung 6	Acceleration 6
+08210	7.07	Geschwindigkeit 1	Speed 1
+08211	7.07	Geschwindigkeit 2	Speed 2
+08212	7.07	Geschwindigkeit 3	Speed 3
+08213	7.07	Geschwindigkeit 4	Speed 4
+08214	7.07	Verrundungsfunktion	Round-off function
+08999	7.07	Kompensationstabelle	Compensation table
+09000	7.07	Achsname	Name axis
+09001	7.07	Geberanschluss	Transmitter connection
+09002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+09003	7.07	Achsenart	Axes type
+09004	7.07	Messystembewertung	Evaluation measuring sys.
+09005	7.07	Geberart	Mode sist.transmitter
+09006	7.07	Zaehlrichtung	Counting direction
+09007	7.07	Sollwertpolaritaet	Nominal value polarity
+09008	7.07	Aufloesungsfaktor	Resolution factor
+09009	7.07	Inkremente / Umlauf	Increment / rotation
+09010	7.07	GA-Faktor	GA-Factor
+09011	7.07	Referenzpunktverschiebung	Offset ref.point
+09012	7.07	Achsensimulation	Axes simulation
+09100	7.07	Lageregelung Handfahren	Position control manual mode
+09101	7.07	Zaehlart modulo	Counting mode module
+09102	7.07	KV-Lage-Regelung	KV-pos. control
+09103	7.07	KV-Bahn-Regelung	KV-contour control
+09104	7.07	Klemmtoleranz	Clamping tolerance
+09105	7.07	Lagetoleranz	Position control tolerance
+09106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+09107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+09108	7.07	Endschalter +	Limit switch +
+09109	7.07	Endschalter -	Limit switch -
+09110	7.07	Autooffset	Auto offset
+09111	7.07	Kompensation	Compensation
+09112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+09113	7.07	Geberverschmutzung	Transmitter dirt
+09114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+09200	7.07	F-Max	F-Max
+09201	7.07	F-Min	F-Min
+09202	7.07	U-Max	U-Max
+09203	7.07	Hochlaufzeit	Rise time
+09204	7.07	Beschleunigung 1	Acceleration 1
+09205	7.07	Beschleunigung 2	Acceleration 2
+09206	7.07	Beschleunigung 3	Acceleration 3
+09207	7.07	Beschleunigung 4	Acceleration 4
+09208	7.07	Beschleunigung 5	Acceleration 5
+09209	7.07	Beschleunigung 6	Acceleration 6
+09210	7.07	Geschwindigkeit 1	Speed 1
+09211	7.07	Geschwindigkeit 2	Speed 2
+09212	7.07	Geschwindigkeit 3	Speed 3
+09213	7.07	Geschwindigkeit 4	Speed 4
+09214	7.07	Verrundungsfunktion	Round-off function
+09999	7.07	Kompensationstabelle	Compensation table
+10000	7.07	Achsname	Name axis
+10001	7.07	Geberanschluss	Transmitter connection
+10002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+10003	7.07	Achsenart	Axes type
+10004	7.07	Messystembewertung	Evaluation measuring sys.
+10005	7.07	Geberart	Mode sist.transmitter
+10006	7.07	Zaehlrichtung	Counting direction
+10007	7.07	Sollwertpolaritaet	Nominal value polarity
+10008	7.07	Aufloesungsfaktor	Resolution factor
+10009	7.07	Inkremente / Umlauf	Increment / rotation
+10010	7.07	GA-Faktor	GA-Factor
+10011	7.07	Referenzpunktverschiebung	Offset ref.point
+10012	7.07	Achsensimulation	Axes simulation
+10100	7.07	Lageregelung Handfahren	Position control manual mode
+10101	7.07	Zaehlart modulo	Counting mode module
+10102	7.07	KV-Lage-Regelung	KV-pos. control
+10103	7.07	KV-Bahn-Regelung	KV-contour control
+10104	7.07	Klemmtoleranz	Clamping tolerance
+10105	7.07	Lagetoleranz	Position control tolerance
+10106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+10107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+10108	7.07	Endschalter +	Limit switch +
+10109	7.07	Endschalter -	Limit switch -
+10110	7.07	Autooffset	Auto offset
+10111	7.07	Kompensation	Compensation
+10112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+10113	7.07	Geberverschmutzung	Transmitter dirt
+10114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+10200	7.07	F-Max	F-Max
+10201	7.07	F-Min	F-Min
+10202	7.07	U-Max	U-Max
+10203	7.07	Hochlaufzeit	Rise time
+10204	7.07	Beschleunigung 1	Acceleration 1
+10205	7.07	Beschleunigung 2	Acceleration 2
+10206	7.07	Beschleunigung 3	Acceleration 3
+10207	7.07	Beschleunigung 4	Acceleration 4
+10208	7.07	Beschleunigung 5	Acceleration 5
+10209	7.07	Beschleunigung 6	Acceleration 6
+10210	7.07	Geschwindigkeit 1	Speed 1
+10211	7.07	Geschwindigkeit 2	Speed 2
+10212	7.07	Geschwindigkeit 3	Speed 3
+10213	7.07	Geschwindigkeit 4	Speed 4
+10214	7.07	Verrundungsfunktion	Round-off function
+10999	7.07	Kompensationstabelle	Compensation table
+11000	7.07	Achsname	Name axis
+11001	7.07	Geberanschluss	Transmitter connection
+11002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+11003	7.07	Achsenart	Axes type
+11004	7.07	Messystembewertung	Evaluation measuring sys.
+11005	7.07	Geberart	Mode sist.transmitter
+11006	7.07	Zaehlrichtung	Counting direction
+11007	7.07	Sollwertpolaritaet	Nominal value polarity
+11008	7.07	Aufloesungsfaktor	Resolution factor
+11009	7.07	Inkremente / Umlauf	Increment / rotation
+11010	7.07	GA-Faktor	GA-Factor
+11011	7.07	Referenzpunktverschiebung	Offset ref.point
+11012	7.07	Achsensimulation	Axes simulation
+11100	7.07	Lageregelung Handfahren	Position control manual mode
+11101	7.07	Zaehlart modulo	Counting mode module
+11102	7.07	KV-Lage-Regelung	KV-pos. control
+11103	7.07	KV-Bahn-Regelung	KV-contour control
+11104	7.07	Klemmtoleranz	Clamping tolerance
+11105	7.07	Lagetoleranz	Position control tolerance
+11106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+11107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+11108	7.07	Endschalter +	Limit switch +
+11109	7.07	Endschalter -	Limit switch -
+11110	7.07	Autooffset	Auto offset
+11111	7.07	Kompensation	Compensation
+11112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+11113	7.07	Geberverschmutzung	Transmitter dirt
+11114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+11200	7.07	F-Max	F-Max
+11201	7.07	F-Min	F-Min
+11202	7.07	U-Max	U-Max
+11203	7.07	Hochlaufzeit	Rise time
+11204	7.07	Beschleunigung 1	Acceleration 1
+11205	7.07	Beschleunigung 2	Acceleration 2
+11206	7.07	Beschleunigung 3	Acceleration 3
+11207	7.07	Beschleunigung 4	Acceleration 4
+11208	7.07	Beschleunigung 5	Acceleration 5
+11209	7.07	Beschleunigung 6	Acceleration 6
+11210	7.07	Geschwindigkeit 1	Speed 1
+11211	7.07	Geschwindigkeit 2	Speed 2
+11212	7.07	Geschwindigkeit 3	Speed 3
+11213	7.07	Geschwindigkeit 4	Speed 4
+11214	7.07	Verrundungsfunktion	Round-off function
+11999	7.07	Kompensationstabelle	Compensation table
+12000	7.07	Achsname	Name axis
+12001	7.07	Geberanschluss	Transmitter connection
+12002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+12003	7.07	Achsenart	Axes type
+12004	7.07	Messystembewertung	Evaluation measuring sys.
+12005	7.07	Geberart	Mode sist.transmitter
+12006	7.07	Zaehlrichtung	Counting direction
+12007	7.07	Sollwertpolaritaet	Nominal value polarity
+12008	7.07	Aufloesungsfaktor	Resolution factor
+12009	7.07	Inkremente / Umlauf	Increment / rotation
+12010	7.07	GA-Faktor	GA-Factor
+12011	7.07	Referenzpunktverschiebung	Offset ref.point
+12012	7.07	Achsensimulation	Axes simulation
+12100	7.07	Lageregelung Handfahren	Position control manual mode
+12101	7.07	Zaehlart modulo	Counting mode module
+12102	7.07	KV-Lage-Regelung	KV-pos. control
+12103	7.07	KV-Bahn-Regelung	KV-contour control
+12104	7.07	Klemmtoleranz	Clamping tolerance
+12105	7.07	Lagetoleranz	Position control tolerance
+12106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+12107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+12108	7.07	Endschalter +	Limit switch +
+12109	7.07	Endschalter -	Limit switch -
+12110	7.07	Autooffset	Auto offset
+12111	7.07	Kompensation	Compensation
+12112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+12113	7.07	Geberverschmutzung	Transmitter dirt
+12114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+12200	7.07	F-Max	F-Max
+12201	7.07	F-Min	F-Min
+12202	7.07	U-Max	U-Max
+12203	7.07	Hochlaufzeit	Rise time
+12204	7.07	Beschleunigung 1	Acceleration 1
+12205	7.07	Beschleunigung 2	Acceleration 2
+12206	7.07	Beschleunigung 3	Acceleration 3
+12207	7.07	Beschleunigung 4	Acceleration 4
+12208	7.07	Beschleunigung 5	Acceleration 5
+12209	7.07	Beschleunigung 6	Acceleration 6
+12210	7.07	Geschwindigkeit 1	Speed 1
+12211	7.07	Geschwindigkeit 2	Speed 2
+12212	7.07	Geschwindigkeit 3	Speed 3
+12213	7.07	Geschwindigkeit 4	Speed 4
+12214	7.07	Verrundungsfunktion	Round-off function
+12999	7.07	Kompensationstabelle	Compensation table
+13000	7.07	Achsname	Name axis
+13001	7.07	Geberanschluss	Transmitter connection
+13002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+13003	7.07	Achsenart	Axes type
+13004	7.07	Messystembewertung	Evaluation measuring sys.
+13005	7.07	Geberart	Mode sist.transmitter
+13006	7.07	Zaehlrichtung	Counting direction
+13007	7.07	Sollwertpolaritaet	Nominal value polarity
+13008	7.07	Aufloesungsfaktor	Resolution factor
+13009	7.07	Inkremente / Umlauf	Increment / rotation
+13010	7.07	GA-Faktor	GA-Factor
+13011	7.07	Referenzpunktverschiebung	Offset ref.point
+13012	7.07	Achsensimulation	Axes simulation
+13100	7.07	Lageregelung Handfahren	Position control manual mode
+13101	7.07	Zaehlart modulo	Counting mode module
+13102	7.07	KV-Lage-Regelung	KV-pos. control
+13103	7.07	KV-Bahn-Regelung	KV-contour control
+13104	7.07	Klemmtoleranz	Clamping tolerance
+13105	7.07	Lagetoleranz	Position control tolerance
+13106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+13107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+13108	7.07	Endschalter +	Limit switch +
+13109	7.07	Endschalter -	Limit switch -
+13110	7.07	Autooffset	Auto offset
+13111	7.07	Kompensation	Compensation
+13112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+13113	7.07	Geberverschmutzung	Transmitter dirt
+13114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+13200	7.07	F-Max	F-Max
+13201	7.07	F-Min	F-Min
+13202	7.07	U-Max	U-Max
+13203	7.07	Hochlaufzeit	Rise time
+13204	7.07	Beschleunigung 1	Acceleration 1
+13205	7.07	Beschleunigung 2	Acceleration 2
+13206	7.07	Beschleunigung 3	Acceleration 3
+13207	7.07	Beschleunigung 4	Acceleration 4
+13208	7.07	Beschleunigung 5	Acceleration 5
+13209	7.07	Beschleunigung 6	Acceleration 6
+13210	7.07	Geschwindigkeit 1	Speed 1
+13211	7.07	Geschwindigkeit 2	Speed 2
+13212	7.07	Geschwindigkeit 3	Speed 3
+13213	7.07	Geschwindigkeit 4	Speed 4
+13214	7.07	Verrundungsfunktion	Round-off function
+13999	7.07	Kompensationstabelle	Compensation table
+14000	7.07	Achsname	Name axis
+14001	7.07	Geberanschluss	Transmitter connection
+14002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+14003	7.07	Achsenart	Axes type
+14004	7.07	Messystembewertung	Evaluation measuring sys.
+14005	7.07	Geberart	Mode sist.transmitter
+14006	7.07	Zaehlrichtung	Counting direction
+14007	7.07	Sollwertpolaritaet	Nominal value polarity
+14008	7.07	Aufloesungsfaktor	Resolution factor
+14009	7.07	Inkremente / Umlauf	Increment / rotation
+14010	7.07	GA-Faktor	GA-Factor
+14011	7.07	Referenzpunktverschiebung	Offset ref.point
+14012	7.07	Achsensimulation	Axes simulation
+14100	7.07	Lageregelung Handfahren	Position control manual mode
+14101	7.07	Zaehlart modulo	Counting mode module
+14102	7.07	KV-Lage-Regelung	KV-pos. control
+14103	7.07	KV-Bahn-Regelung	KV-contour control
+14104	7.07	Klemmtoleranz	Clamping tolerance
+14105	7.07	Lagetoleranz	Position control tolerance
+14106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+14107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+14108	7.07	Endschalter +	Limit switch +
+14109	7.07	Endschalter -	Limit switch -
+14110	7.07	Autooffset	Auto offset
+14111	7.07	Kompensation	Compensation
+14112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+14113	7.07	Geberverschmutzung	Transmitter dirt
+14114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+14200	7.07	F-Max	F-Max
+14201	7.07	F-Min	F-Min
+14202	7.07	U-Max	U-Max
+14203	7.07	Hochlaufzeit	Rise time
+14204	7.07	Beschleunigung 1	Acceleration 1
+14205	7.07	Beschleunigung 2	Acceleration 2
+14206	7.07	Beschleunigung 3	Acceleration 3
+14207	7.07	Beschleunigung 4	Acceleration 4
+14208	7.07	Beschleunigung 5	Acceleration 5
+14209	7.07	Beschleunigung 6	Acceleration 6
+14210	7.07	Geschwindigkeit 1	Speed 1
+14211	7.07	Geschwindigkeit 2	Speed 2
+14212	7.07	Geschwindigkeit 3	Speed 3
+14213	7.07	Geschwindigkeit 4	Speed 4
+14214	7.07	Verrundungsfunktion	Round-off function
+14999	7.07	Kompensationstabelle	Compensation table
+15000	7.07	Achsname	Name axis
+15001	7.07	Geberanschluss	Transmitter connection
+15002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+15003	7.07	Achsenart	Axes type
+15004	7.07	Messystembewertung	Evaluation measuring sys.
+15005	7.07	Geberart	Mode sist.transmitter
+15006	7.07	Zaehlrichtung	Counting direction
+15007	7.07	Sollwertpolaritaet	Nominal value polarity
+15008	7.07	Aufloesungsfaktor	Resolution factor
+15009	7.07	Inkremente / Umlauf	Increment / rotation
+15010	7.07	GA-Faktor	GA-Factor
+15011	7.07	Referenzpunktverschiebung	Offset ref.point
+15012	7.07	Achsensimulation	Axes simulation
+15100	7.07	Lageregelung Handfahren	Position control manual mode
+15101	7.07	Zaehlart modulo	Counting mode module
+15102	7.07	KV-Lage-Regelung	KV-pos. control
+15103	7.07	KV-Bahn-Regelung	KV-contour control
+15104	7.07	Klemmtoleranz	Clamping tolerance
+15105	7.07	Lagetoleranz	Position control tolerance
+15106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+15107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+15108	7.07	Endschalter +	Limit switch +
+15109	7.07	Endschalter -	Limit switch -
+15110	7.07	Autooffset	Auto offset
+15111	7.07	Kompensation	Compensation
+15112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+15113	7.07	Geberverschmutzung	Transmitter dirt
+15114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+15200	7.07	F-Max	F-Max
+15201	7.07	F-Min	F-Min
+15202	7.07	U-Max	U-Max
+15203	7.07	Hochlaufzeit	Rise time
+15204	7.07	Beschleunigung 1	Acceleration 1
+15205	7.07	Beschleunigung 2	Acceleration 2
+15206	7.07	Beschleunigung 3	Acceleration 3
+15207	7.07	Beschleunigung 4	Acceleration 4
+15208	7.07	Beschleunigung 5	Acceleration 5
+15209	7.07	Beschleunigung 6	Acceleration 6
+15210	7.07	Geschwindigkeit 1	Speed 1
+15211	7.07	Geschwindigkeit 2	Speed 2
+15212	7.07	Geschwindigkeit 3	Speed 3
+15213	7.07	Geschwindigkeit 4	Speed 4
+15214	7.07	Verrundungsfunktion	Round-off function
+15999	7.07	Kompensationstabelle	Compensation table
+16000	7.07	Achsname	Name axis
+16001	7.07	Geberanschluss	Transmitter connection
+16002	7.07	Zuordnung zu Sollwertausgang	Assignment output nominal value
+16003	7.07	Achsenart	Axes type
+16004	7.07	Messystembewertung	Evaluation measuring sys.
+16005	7.07	Geberart	Mode sist.transmitter
+16006	7.07	Zaehlrichtung	Counting direction
+16007	7.07	Sollwertpolaritaet	Nominal value polarity
+16008	7.07	Aufloesungsfaktor	Resolution factor
+16009	7.07	Inkremente / Umlauf	Increment / rotation
+16010	7.07	GA-Faktor	GA-Factor
+16011	7.07	Referenzpunktverschiebung	Offset ref.point
+16012	7.07	Achsensimulation	Axes simulation
+16100	7.07	Lageregelung Handfahren	Position control manual mode
+16101	7.07	Zaehlart modulo	Counting mode module
+16102	7.07	KV-Lage-Regelung	KV-pos. control
+16103	7.07	KV-Bahn-Regelung	KV-contour control
+16104	7.07	Klemmtoleranz	Clamping tolerance
+16105	7.07	Lagetoleranz	Position control tolerance
+16106	7.07	Schleppabstandstoleranz	Trailing distance tolerance
+16107	7.07	Endschalterfunktion Ein/Aus	Limit switch function ON/OFF
+16108	7.07	Endschalter +	Limit switch +
+16109	7.07	Endschalter -	Limit switch -
+16110	7.07	Autooffset	Auto offset
+16111	7.07	Kompensation	Compensation
+16112	7.07	Geschwindigkeitsabgleich	Speed adjustment
+16113	7.07	Geberverschmutzung	Transmitter dirt
+16114	7.07	Kompensation nicht lineare Achsen	Linearity compensation
+16200	7.07	F-Max	F-Max
+16201	7.07	F-Min	F-Min
+16202	7.07	U-Max	U-Max
+16203	7.07	Hochlaufzeit	Rise time
+16204	7.07	Beschleunigung 1	Acceleration 1
+16205	7.07	Beschleunigung 2	Acceleration 2
+16206	7.07	Beschleunigung 3	Acceleration 3
+16207	7.07	Beschleunigung 4	Acceleration 4
+16208	7.07	Beschleunigung 5	Acceleration 5
+16209	7.07	Beschleunigung 6	Acceleration 6
+16210	7.07	Geschwindigkeit 1	Speed 1
+16211	7.07	Geschwindigkeit 2	Speed 2
+16212	7.07	Geschwindigkeit 3	Speed 3
+16213	7.07	Geschwindigkeit 4	Speed 4
+16214	7.07	Verrundungsfunktion	Round-off function
+16999	7.07	Kompensationstabelle	Compensation table
+33000	7.07	X-Versatzkompensation [mm]	X displacement compensation [mm]
+33001	7.07	Y-Versatzkompensation [mm]	Y displacement compensation [mm]
+33002	7.07	Z-Versatzkompensation [mm]	Z displacement compensation [mm]
+33003	7.07	Werkzeugschlitten Magazinposition [mm]	Tool-sledge magazine position [mm]
+33004	7.07	Werkzeugschlitten Bereitstellungspos [mm]	Tool-sledge provide position [mm]
+33005	7.07	Werkzeugschlitten horizont.Spindelpos. [mm]	Tool-sledge horizont. spindle position [mm]
+33006	7.07	Werkzeugschlitten vertikal.Spindelpos. [mm]	Tool-sledge vertical spindle position [mm]
+33007	7.07	WZW: X-Achse Ziel 1	TC: X-axis target 1
+33008	7.07	WZW: X-Achse Ziel 2	TC: X-axis target 2
+33009	7.07	WZW: X-Achse Ziel 3	TC: X-axis target 3
+33010	7.07	WZW: Y-Achse Ziel 1	TC: Y-axis target 1
+33011	7.07	WZW: Y-Achse Ziel 2	TC: Y-axis target 2
+33012	7.07	WZW: Y-Achse Ziel 3	TC: Y-axis target 3
+33013	7.07	WZW: Z-Achse Ziel 1	TC: Z-axis target 1
+33014	7.07	WZW: Z-Achse Ziel 2	TC: Z-axis target 2
+33015	7.07	WZW: Z-Achse Ziel 3	TC: Z-axis target 3
+33016	7.07	WZW: B-Achse Ziel 1	TC: B-axis target 1
+33019	7.07	Geberimpulse zwischen zwei Magazinplaetzen	Transmitter pulse between two magazine slots
+33020	7.07	Max. Anzahl der Magazinplaetze	Maximal number of slots in tool-magaz.
+33021	4.274	Max. Anzahl der Magazine (1)	Max. number of magazines (1)
+33023	7.07	Vert.-Spindelposition Getriebest. 2 [mm]	Vert.spindle position gear speed 2 [mm]
+33024	7.07	PW: X-Position Platz 1 [mm]	Pallet changer: X position place 1 [mm]
+33025	7.07	PW: X-Position Platz 2 [mm]	Pallet changer: X position place 2 [mm]
+33026	7.07	PW: Z-Position Platz 1 [mm]	Pallet changer: Z position place 1 [mm]
+33027	7.07	PW: Z-Position Platz 2 [mm]	Pallet changer: Z position place 2 [mm]
+33028	7.07	PW: C-Position Platz 1+2 [Grad]	Pallet changer: C position place 1+2 [deg]
+33030	7.07	Zeit: IKUEZ-Ueberwachung [msec]	Time: Internal coolant syst.monitoring [msec]
+33031	7.07	Zeit: IKUEZ-Werkzeug ausblasen [msec]	Time: Blow out tool (int.coolant syst.) [msec]
+33032	7.07	WZ-Schlitten: Endschalt.+, Normalbetrieb [mm]	Tool-sledge: Limit sw.+, normal oper.mode [mm]
+33033	7.07	WZ-Schlitten: Endschalt.-, Normalbetrieb [mm]	Tool-sledge: Limit sw.-, normal oper.mode [mm]
+33034	7.07	WZ-Schlitten: Endschalt.-, Messbetrieb [mm]	Tool-sledge: Limit sw.-, measuring mode [mm]
+33035	7.07	WZ-Schlitten: Vorschub b. Messen/Refpkt.suchen	Tool-sledge: Feed f.measuring/ref.point search
+33036	7.07	WZ-Schlitten: Toleranzwert Messwerte [mm]	Tool-sledge: Tolerance measuring value [mm]
+33039	7.07	FP50UC: Y+ SW-Endschalter horiz.Spindel [mm]	FP50UC: Y+ SW-limit switch horiz.spindle [mm]
+33040	7.07	FP50UC: Y+ SW-Endschalter vert.Spindel [mm]	FP50UC: Y+ SW-limit switch vert.spindle [mm]
+33041	7.07	Spindelposition Toleranzwert 1	Spindle position tolerance value 1
+33042	7.07	Spindelposition Toleranzwert 2	Spindle position tolerance value 2
+33060	7.07	Konfigurations-Wort 1	Configuration word 1
+33061	7.07	Konfigurations-Wort 2	Configuration word 2
+33062	7.07	SW-Endschalter Z-Winkeltisch [mm]	SW-limit switch Z-ang.table [mm]
+33063	7.07	SW-Endschalter Z-Universaltisch [mm]	SW-limit switch Z-universale table [mm]
+33064	7.07	SW-Endschalter Z-NC-Rundtisch [mm]	SW-limit switch Z-NC-rotary table [mm]
+33065	7.07	SW-Endschalter Z-NC-Teilapparat [mm]	SW-limit switch Z-NC indexed head [mm]
+33066	7.07	SW-Endschalter Z-UNCTA [mm]	SW-limit switch Z-UNCTA [mm]
+33067	7.07	SW-Endschalter Z-UNCT5 [mm]	SW-limit switch Z-UNCT5 [mm]
+33068	7.07	SW-Endschalter Z-Fremdtisch [mm]	SW-limit switch Z-other NC table [mm]
+33069	7.07	Differenzwert Faltenbalg [mm]	Bellow tolerance value [mm]
+33070	7.07	Vorschubbegrenzung bei offener Tuer	Feed limited while door is open
+33071	7.07	Lineare Achsen max. Eilgang in BA1	Linear axes max.rapid speed in mode 1
+33072	7.07	IV.Achse max. Eilgang in BA1	axis 4 : max. rapid speed in mode 1
+33073	7.07	V.Achse max. Eilgang in BA1	axis 5 : max. rapid speed in mode 1
+33074	7.07	Lin. Achsen max. Geschw. bei Refpkt. fahren	Max.speed lin.axes during ref.point position.
+33075	7.07	IV.Achse max. Geschw. bei Refpkt. fahren	Max.speed axis 4 during ref.point position.
+33076	7.07	V.Achse max. Geschw. bei Refpkt. fahren	Max.speed axis 5 during ref.point position.
+33077	7.07	Konfigurationswort Achsenklemmung	Configuration word axes clamps
+33078	7.07	n (min) schnellaufende Spindel [U/min]	n (min) high speed spindle [RPM]
+33079	7.07	n (max) schnellaufende Spindel [U/min]	n (max) high speed spindle [RPM]
+33080	7.07	Wobbelspannung 0.000-0.200 [Volt]	Sweep voltage 0.000-0.200 [Volt]
+33081	7.07	G84 1/I - Korrektur Spindelhochlaufzeit [sec]	G84 - spindle rise time 1/I [sec]
+33082	7.07	G84 2/I - Korrektur Spindelhochlaufzeit [sec]	G84 - spindle rise time 2/I [sec]
+33083	7.07	G84 1/II - Korrektur Spindelhochlaufzeit [sec]	G84 - spindle rise time 1/II [sec]
+33084	7.07	G84 Drehzahlschwelle von 1/I nach 2/I [U*1000]	G84 range of revol. from 1/I to 2/I [U*1000]
+33085	7.07	Offsetspannung fuer Spindel	Offset voltage spindle
+33086	4.274	1.Parameter fuer Leistungsanzeige	1.parameter for power indication
+33087	4.274	2.Parameter fuer Leistungsanzeige	2.parameter for power indication
+33088	4.274	3.Parameter fuer Leistungsanzeige	3.parameter for power indication
+33089	7.07	Achsenschmierung bei Oelmangel	Lubrication axes while lack of oil
+33090	7.07	Achsen-Schmierpause bei Stillstand [sec*1000]	Interval lubric.axis (machine stop)[sec*1000]
+33091	7.07	Achsen-Schmierpause im Betrieb [sec*1000]	Interval lubric.axis (mach. ready)[sec*1000]
+33092	7.07	Kopfschmierung - Schmierpause [sec*1000]	Interval lubrication gearbox [sec*1000]
+33093	7.07	Geschw. Spindel richten Getriebe Stufe 1	Speed orientation spindle gear-speed 1
+33094	7.07	Geschw. Spindel richten Getriebe Stufe 2	Speed orientation spindle gear-speed 2
+33095	7.07	Toleranz bei Spindelrichten	Tolerance spindle orientation
+33096	7.07	Getriebetabelle vertikal	Gear-box table vertical
+33097	7.07	Getriebetabelle horizontal	Gear-box table horizontal
+33098	7.07	Getriebe-Anpassungs-Faktor (GA)	Gear-adjustment-factor
+33099	7.07	Drehzahlbegrenzung 1	Spindle speed reduction 1
+33100	7.07	Drehzahlbegrenzung 2	Spindle speed reduction 2
+33101	7.07	Drehzahlbegrenzung 3	Spindle speed reduction 3
+33102	7.07	Drehzahlbegrenzung 4	Spindle speed reduction 4
+33103	7.07	Drehzahlbegrenzung 5	Spindle speed reduction 5
+33104	7.07	Schnell.Spindel: Drehzahlbegrenzung 1	High-speed spindle: Spindle speed reduction 1
+33105	7.07	Schnell.Spindel: Drehzahlbegrenzung 2	High-speed spindle: Spindle speed reduction 2
+33106	7.07	Schnell.Spindel: Drehzahlbegrenzung 3	High-speed spindle: Spindle speed reduction 3
+33107	7.07	Schnell.Spindel: Drehzahlbegrenzung 4	High-speed spindle: Spindle speed reduction 4
+33108	7.07	Schnell.Spindel: Drehzahlbegrenzung 5	High-speed spindle: Spindle speed reduction 5
+33111	7.07	Digi.Hardware vorhanden: 0.001=ja/0.000=nein	Digi.hardware available: 0.001=yes/0.000=no
+33112	7.07	Messtaster Renishaw: 0.001=ja/0.000=nein	Measuring probe Renishaw: 0.001=yes/0.000=no
+33113	7.07	Autom. WZW: 0.001=ja/0.000=nein	Autom. tool changer: 0.001=yes/0.000=no
+33114	7.07	Palettenwechsler: 0.001=ja/0.000=nein	Pallet changer: 0.001=yes/0.000=no
+33115	7.07	Schnell.Spindel rechts: 0.001=ja/0.000=nein	High-speed spindle right: 0.001=yes/0.000=no
+33116	7.07	Schnell.Spindel links: 0.001=ja/0.000=nein	High-speed spindle left: 0.001=yes/0.000=no
+33117	7.07	ASM-Ueberstrom-Meldung: 0.001=ja/0.000=nein	ASM over-current message: 0.001=yes/0.000=no
+33118	7.07	Anzahl der Achszaehlerkarten: 0.000=1/0.001=2	Number of counter-cards: 0.000=1/0.001=2
+33119	7.07	Handsteuerleiste: 0.001=ja/0.000=nein	Portable control unit: 0.001=yes/0.000=no
+39000	7.07	Analog - Spindel	Milling head ( analog.)
+39001	7.07	----	----
+39002	7.07	Getriebespindel vertikal (FPA-Reihe)	Milling head w.gears vertical (FPA-Type)
+39003	7.07	Getriebespindel horizontal (FPA-Reihe)	Milling head w.gears horizontal (FPA-Type)
+39004	7.07	Getriebespindel (FP42NC) S1 : 31 - 3150 U/min	Milling head w.gears (FP42NC) S1: 31-3150 rpm
+39005	7.07	Getriebespindel (FP42NC) S2 : 63 - 6300 U/min	Milling head w.gears (FP42NC) S2: 63-6300 rpm
+39006	7.07	----	----
+39007	7.07	Schnellaufende Spindel	High-speed spindle
+39020	7.07	Faltenbalg ( Z - Achse )	Bellow ( Z axis )
+39021	7.07	----	----
+39022	7.07	Winkeltisch	Angular table
+39023	7.07	----	----
+39024	7.07	Universaltisch	Universal table
+39025	7.07	----	----
+39026	7.07	NC-Rundtisch	NC rotary table
+39027	7.07	----	----
+39028	7.07	NC-Teilapparat	NC indexing head
+39029	7.07	----	----
+39030	7.07	Universal-NC-Teilapparat	Universal NC indexing head
+39031	7.07	----	----
+39032	7.07	Universal-NC-Rundtisch	Universal NC rotary table
+39033	7.07	----	----
+39034	7.07	Zusaetzlicher NC-Rundtisch	Other NC rotary table
+45000	7.07	Softkey "Spindeln" ( Spindelauswahl )	Softkey "Spindle" (spindle selection)
+45001	7.07	Softkey "Tische" ( Tischauswahl )	Softkey "Tables" (tables selection)
+45002	7.07	Softkey "Achswechsel" ( Achswechsel )	Softkey "Axes change" (change axes)
+45003	7.07	Softkey "A" ( A-Achse )	Softkey "A" (A axis)
+45004	7.07	Softkey "B" ( B-Achse )	Softkey "B" (B axis)
+45005	7.07	Softkey "C" ( C-Achse )	Softkey "C" (C axis)
+45006	7.07	Softkey "Digitalisieren" (Digitalisieren)	Softkey "Digitize" (digitize)
+45007	7.07	Softkey "Werkzeugwechsler" ( Magazin )	Softkey "Tool-changer" (magazine)
+45008	7.07	Softkey "WZW auto" ( Werkzeugwechsler )	Softkey "auto TC" (tool changer)
+45009	7.07	Softkey "PW auto" ( Palettenwechsler )	Softkey "auto PC" (pallet changer)
+45010	7.07	Softkey "4 Achsen" ( Mode )	Softkey "4 axes" ( Mode )
+45011	7.07	Softkey "5 Achsen" ( Mode )	Softkey "5 axes" ( Mode )
+45012	7.07	Softkey "8 Achsen" ( Mode )	Softkey "8 axes" ( Mode )
+45013	7.07	Auto Fraeskopf	auto mill.head
+45015	7.07	Service	Service
+45016	7.07	WzW	Tool changer
+45017	7.07	Fraeskopf	Milling head
+45018	7.07	PW	Pallet changer
+45019	7.07	Hydraulik	Hydraulicsystem
+45020	7.07	Greifer 180 Grad	Grip 180 deg
+45021	7.07	Greifer 0 Grad	Grip 0 deg
+45022	7.07	Greifer einfahren	Grip IN
+45023	7.07	Greifer ausfahren	Grip OUT
+45024	7.07	Greifer horizont.	Grip horizont.
+45025	7.07	Greifer vertikal	Grip vertical
+45026	7.07	Greifer 1auf	Grip 1 open
+45027	7.07	Greifer 1zu	Grip 1 close
+45028	7.07	Greifer 2auf	Grip 2 open
+45029	7.07	Greifer 2zu	Grip 2 close
+45030	7.07	WZ-Tascheauf	Tool slotopen
+45031	7.07	WZ-Taschezu	Tool slotclose
+45033	7.07	Magazin- position	Magazine position
+45034	7.07	Bereit- position	Ready position
+45035	7.07	Spindel- position	Spindle position
+45036	7.07	Spindel ausblasen	Spindle blow out
+45037	7.07	Tuer auf	Door open
+45038	7.07	Tuer zu	Door close
+45039	7.07	Achsen- freigabe	Axes release
+45040	7.07	Spindel klemmen	Spindle clamp
+45041	7.07	Spindel loesen	Spindle release
+45042	7.07	Fraeskopfklemmen	Mill.headclamp
+45043	7.07	Fraeskopfloesen	Mill.headrelease
+45044	7.07	Fraeskopfnach hori	Mill.headto horiz.
+45045	7.07	Fraeskopfnach vert	Mill.headto vert.
+45060	7.07	Palette spannen	Pallet clamp
+45061	7.07	Palette entspann.	Pallet release
+45062	7.07	Palette fixieren	Pallet lock
+45063	7.07	Palette entfix.	Pallet unlock
+45064	7.07	Tuer auf	Door open
+45065	7.07	Tuer zu	Door close
+45066	7.07	PAL1-0 rechts	PAL1-0 right
+45067	7.07	PAL1-45 rechts	PAL1-45 right
+45068	7.07	PAL1-0 links	PAL1-0 left
+45069	7.07	PAL1-45 links	PAL1-45 left
+45072	7.07	PW-Reset	Pal.chgr.reset
+45073	7.07	PAL2-0 rechts	PAL2-0 right
+45074	7.07	PAL2-45 rechts	PAL2-45 right
+45075	7.07	PAL2-0 links	PAL2-0 left
+45076	7.07	PAL2-45 links	PAL2-45 left
+45079	7.07	Achsen Freigabe	Axes release
+45080	7.07	2 l 30 bar	2 l 30 bar
+45081	7.07	2 l 100 bar	2 l 100 bar
+45082	7.07	5 l 100 bar	5 l 100 bar
+45083	7.07	7 l 100 bar	7 l 100 bar
+45084	7.07	2 l 140 bar	2 l 140 bar
+45085	7.07	5 l 140 bar	5 l 140 bar
+45086	7.07	7 l 140 bar	7 l 140 bar
+45100	7.07	[keine Textreferenz]	[no text reference]
+45101	7.07	[keine Textreferenz]	[no text reference]
+45102	7.07	[keine Textreferenz]	[no text reference]
+45103	7.07	[keine Textreferenz]	[no text reference]
+45104	7.07	[keine Textreferenz]	[no text reference]
+45105	7.07	[keine Textreferenz]	[no text reference]
+45106	7.07	[keine Textreferenz]	[no text reference]
+45107	7.07	[keine Textreferenz]	[no text reference]
+45108	7.07	[keine Textreferenz]	[no text reference]
+45109	7.07	[keine Textreferenz]	[no text reference]
+45110	7.07	[keine Textreferenz]	[no text reference]
+45111	7.07	[keine Textreferenz]	[no text reference]
+45112	7.07	[keine Textreferenz]	[no text reference]
+45113	7.07	[keine Textreferenz]	[no text reference]
+45114	7.07	[keine Textreferenz]	[no text reference]
+45115	7.07	[keine Textreferenz]	[no text reference]
+45116	7.07	[keine Textreferenz]	[no text reference]
+45117	7.07	[keine Textreferenz]	[no text reference]
+45118	7.07	[keine Textreferenz]	[no text reference]
+45119	7.07	[keine Textreferenz]	[no text reference]
+65000	7.07	Steuerungstyp	Control type
+65002	7.07	Softwarestand Achsmodul	Software version axes module
+65007	7.07	Softwarestand Dateitransfer	Software version file transfer
+65008	7.07	Softwarestand Dialog-3/4-Interpreter	Software version Dialog 3/4 interpreter
+65010	7.07	Softwarestand Bedienpult	Software version console
+65012	7.07	Softwarestand Zentralbetriebssystem	Software version central oper.system
+65013	7.07	Softwarestand Dialog-11-Interpreter	Software version Dialog 11 interpreter
+65014	7.07	Softwarestand Betriebsarten	Software version oper.mode
+65015	7.07	Softwarestand Prozesskontrolle	Software version process control
+65020	7.07	Softwarestand Grafikbetriebssystem	Software vers. graphics oper.system
+65021	7.07	Softwarestand Grafik	Software version graphics
+65022	7.07	Softwarestand Text	Software version text
+65023	7.07	Softwarestand Woerterbuch	Software version dictionary
+65024	7.07	Softwarestand Maske	Software version mask
+65025	7.07	Softwarestand Fixgrafik	Software version fix graphics
+65028	7.07	Softwarestand SPS-Betriebssystem	Software version PLC oper.system
+65029	7.07	Softwarestand SPS-Systemprogramm	Software version PLC sys.program
+65030	7.07	Softwarestand SPS-Anwenderprogramm	Software version PLC appl.program
+65031	7.07	Softwarestand SPS-Auslagerprogramm	Software version PLC resident prg.
+65033	7.07	Maschinentyp	Machine model
+65034	7.07	Maschinennummer	Machine number
+65035	7.07	Datum - Inbetriebnahme	Date commissioned
+65036	7.07	Name - Inbetriebnehmer	Commissioned by
+65037	7.07	Version der aktuell geladenen MP's	Version of actual MP

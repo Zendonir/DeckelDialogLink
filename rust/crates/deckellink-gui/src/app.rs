@@ -223,6 +223,8 @@ pub struct ParamState {
     pub error: Option<UserFacingError>,
     pub progress: Option<TransferProgress>,
     pub received_bytes: usize,
+    /// Filter of the parameter list (number or part of the name).
+    pub filter: String,
 }
 
 pub struct DeckelApp {
