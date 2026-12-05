@@ -132,8 +132,11 @@ pub fn parse_table(file: &[u8]) -> Vec<MeasuredTool> {
 /// F-Zustellung, F-Zustellung/U, Drehzahl, Versatz X/Y/Z; meanings and units as given by the
 /// user on 2026-12-04: M/I metric/inch, R radius (not diameter), L length correction, FE/FZ
 /// feed in the plane / infeed in mm/min, FEU/FZU the same per revolution in mm/U).
+/// `RV` Verrundungsradius appears in the tool screen of software 7.07 (photo of the user,
+/// 2026-12-05); how the control writes it in `%TT` is not verified. DeckelLink shows it but
+/// does not edit it: an `RV` word of the control is written back unchanged.
 /// Code, label, unit.
-pub const TOOL_FIELDS: [(&str, &str, &str); 12] = [
+pub const TOOL_FIELDS: [(&str, &str, &str); 13] = [
     ("I/M:", "M/I", ""),
     ("R", "Radius", "mm"),
     ("L", "Länge", "mm"),
@@ -145,6 +148,7 @@ pub const TOOL_FIELDS: [(&str, &str, &str); 12] = [
     ("X", "Versatz X", "mm"),
     ("Y", "Versatz Y", "mm"),
     ("Z", "Versatz Z", "mm"),
+    ("RV", "Verrundungsradius", "mm"),
     ("T", "Werkzeug", ""),
 ];
 
@@ -361,14 +365,26 @@ fn table_line(tool: &Tool, present: &[String], unknown: &[String], name: &str) -
     out
 }
 
-/// Line of the control with all values of `tool`; unknown words stay, the name of the
-/// control stays if DeckelLink has none.
+/// Line of the control with all values of `tool`; unknown words and known words DeckelLink
+/// does not edit (`RV`) stay as the control wrote them, the name of the control stays if
+/// DeckelLink has none.
 fn update_line(line: &str, tool: &Tool) -> String {
     let Some(parsed) = tool_line(line) else { return line.trim_end().to_string() };
-    let present: Vec<String> =
-        parsed.fields.iter().filter(|(c, _, _)| !c.is_empty()).map(|(c, _, _)| c.clone()).collect();
+    let edited = |code: &str| LINE_ORDER.contains(&code);
+    let present: Vec<String> = parsed.fields.iter().filter(|(c, _, _)| edited(c)).map(|(c, _, _)| c.clone()).collect();
     let unknown: Vec<String> =
-        parsed.fields.iter().filter(|(c, _, _)| c.is_empty()).map(|(_, _, v)| v.clone()).collect();
+        parsed
+            .fields
+            .iter()
+            .filter(|(c, _, _)| !edited(c))
+            .map(|(c, _, v)| {
+                if c.is_empty() {
+                    v.clone()
+                } else {
+                    format!("{c}{}", v.split_whitespace().next().unwrap_or_default())
+                }
+            })
+            .collect();
     let name = if tool.name.is_empty() { parsed.comment.as_str() } else { tool.name.as_str() };
     table_line(tool, &present, &unknown, name)
 }
@@ -543,6 +559,22 @@ mod tests {
             (20.0, 200.0, 3000.0, [1.0, 2.0, -3.5])
         );
         assert!(!taken.inch);
+    }
+
+    #[test]
+    fn rounding_radius_of_7_07_is_shown_and_written_back_unchanged() {
+        let t = tool_line("TT3 I/M:M R5 RV0.5 L120 S0 (RADIUS)").unwrap();
+        assert_eq!(t.value("RV"), Some("0.5 mm"));
+        assert_eq!(t.value("R"), Some("5 mm"));
+        let cnc = b"%TT\r\nTT3 I/M:M R5 RV0.5 L120 S0 (RADIUS)\r\n?\r\n0000\r\n";
+        assert_eq!(parse_table(cnc)[0].radius, Some(5.0), "RV is not the radius");
+        let mut tool = Tool::new(3);
+        tool.diameter = 10.0;
+        tool.length = 121.0;
+        tool.name = "RADIUS".into();
+        let file = merged_file(Some(cnc), std::slice::from_ref(&tool), &ToolExportTemplate::default()).unwrap();
+        let text = String::from_utf8_lossy(&file).into_owned();
+        assert!(text.contains("TT3 I/M:M R5 L121 S0 RV0.5 (RADIUS)\r\n"), "{text}");
     }
 
     #[test]

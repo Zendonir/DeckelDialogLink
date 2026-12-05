@@ -10,6 +10,8 @@ An einer FP2A (Maschine 2819-1110, Softwarestand 4.274) wurden folgende Punkte a
 
 **Parameternamen:** DeckelLink kennt 938 Parameternamen aus den MP-Deskriptoren der Firmware 7.07 (statische Analyse der EPROMs durch den Benutzer). Sie sind fest eingebaut und werden nur angezeigt. Die Zuordnung ist nicht an der Maschine geprüft (Prüfliste Nr. 56).
 
+**Werkzeugseite mit 7.07:** Neu ist das Feld „Verrundungsradius RV“ neben Versatz X/Y/Z (Foto des Benutzers, 05.12.2026). DeckelLink erhält ein `RV` der Steuerung beim Zurückschreiben von `%TT` unverändert. Die Schreibweise in der Datei ist noch nicht geprüft (Prüfliste Nr. 57).
+
 **KONFIG I/O (abgelesen):**
 
 | Gerät | Bezeichnung | Baud | Daten | Stopp | Parität | Protokoll |

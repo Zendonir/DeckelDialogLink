@@ -4,6 +4,9 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ## [Unveröffentlicht]
 
+### Neu
+- **Verrundungsradius `RV` (Software 7.07):** Seit dem Update zeigt die Werkzeugseite der Steuerung zusätzlich „Verrundungsradius RV“ (Foto vom 05.12.2026). DeckelLink zeigt `RV` in der Werkzeugzeile und in der Erklärung der Werte mit Namen. Beim Schreiben der Werkzeugtabelle bleibt ein `RV` der Steuerung unverändert erhalten. DeckelLink ändert den Wert nicht und hält ihn nicht für den Radius `R`. Wie die Steuerung `RV` in `%TT` schreibt, ist noch nicht geprüft (Prüfliste Nr. 57).
+
 ## [Rust 0.10.0-alpha.14] – 2026-12-05
 
 ### Neu
