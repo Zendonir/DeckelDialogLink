@@ -4,8 +4,10 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ## [Unveröffentlicht]
 
+## [Rust 0.10.0-alpha.15] – 2026-12-08
+
 ### Geändert – weniger Meldungen und Haken (Entscheidung des Benutzers vom 08.12.2026)
-- **Maschinenparameter schreiben mit einem Fenster:** Keine Profilfreigabe, keine Freischaltung pro Sitzung, kein getippter Satz „PARAMETER SCHREIBEN“ mehr. F3 zeigt die geänderten Zeilen mit Parameternamen, ein Klick schreibt. Als Sicherung genügt die neueste vollständige gespeicherte Sicherung derselben Maschine, egal wie alt. Ausgelesen werden muss also nicht vor jedem Schreiben. Softwarestand und Maschinennummer müssen weiter passen. Die Kontrolle durch erneutes Auslesen bleibt.
+- **Maschinenparameter schreiben mit einem Fenster:** Keine Profilfreigabe, keine Freischaltung pro Sitzung, kein getippter Satz „PARAMETER SCHREIBEN“ mehr. F3 zeigt die geänderten Zeilen mit Parameternamen, ein Klick schreibt. Zum Vergleich dient die Sicherung dieser Sitzung oder die neueste gespeicherte Sicherung derselben Maschine, egal wie alt. Eine Sicherung ist freiwillig (siehe unten).
 - **Prüfsummen und EOT in Parameterdateien ergänzt DeckelLink selbst** (auf einer Kopie). Damit lassen sich Werte von Hand ändern, ohne die Prüfsumme auszurechnen.
 - **Programme senden:** Warnungen werden im Bestätigungsfenster angezeigt, müssen aber nicht mehr abgehakt werden. Beim Nachladebetrieb entfällt der Pflichthaken. Ein Klick auf STARTEN genügt.
 - **CNC-Dateien:** Werkzeugtabelle schreiben und Umbenennen ohne Eintippen. Sicherung, Rücklesen und Rückschreiben bei Fehlern bleiben automatisch. Löschen verlangt weiter die getippte Nummer.
