@@ -11,9 +11,11 @@
 //! specification. Parameter data is transferred with minimal changes (only NUL
 //! removal and line-ending normalisation).
 //!
-//! Writing (decision of the user, 2026-12-08: "one window"): a complete backup of the same
-//! machine must exist (read in this session or saved earlier, any age); the file is compared
-//! with it and written after one confirmation showing the comparison. Checksums and the EOT
+//! Writing (decisions of the user, 2026-12-08: "one window", then "also without a backup,
+//! also external files, only a rough check of the content"): any file whose content roughly
+//! looks like a parameter file (group heads `%…`, lines `Mnnnnn …`, 7-bit text) can be
+//! written after one confirmation. A backup is optional: if one of the same machine exists,
+//! the comparison and the software/machine check are shown as information, never blocking. Checksums and the EOT
 //! end mark are completed on a copy (formula confirmed with the user's 7.07 machine file,
 //! 23/23 groups; the firmware ends the parameter input at EOT, emulator analysis). Reading
 //! again afterwards checks the result. The profile switch `parameters.allow_write`, the
@@ -276,7 +278,25 @@ impl ParameterCandidate {
     /// Analyse `data` and prepare the transfer bytes (only if the analysis has no errors).
     pub fn new(name: impl Into<String>, data: Vec<u8>, profile: &Profile) -> Self {
         let (data, notes, mismatched) = complete_parameter_file(&data);
-        let analysis = analyze_parameters(&data, profile);
+        let mut analysis = analyze_parameters(&data, profile);
+        // External files: only a rough check of the content blocks (decision of the user)
+        for finding in &mut analysis.findings {
+            if ROUGH_ONLY.contains(&finding.code.as_str()) && finding.severity == Severity::Error {
+                finding.severity = Severity::Warning;
+            }
+        }
+        if let Some(problem) = rough_structure_problem(&data) {
+            analysis.findings.insert(
+                0,
+                Finding {
+                    code: "PARAM_NO_CONTENT".into(),
+                    severity: Severity::Error,
+                    message: problem,
+                    lines: Vec::new(),
+                    count: 0,
+                },
+            );
+        }
         let (payload, transform_error) = if analysis.has_errors() {
             (None, None)
         } else {
@@ -296,13 +316,32 @@ impl ParameterCandidate {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParameterWriteGate {
     pub allowed: bool,
+    /// Why writing is not possible (blocking).
     pub reasons: Vec<String>,
+    /// Shown in the confirmation, never blocking.
+    pub warnings: Vec<String>,
     pub diff: Option<ParameterDiff>,
 }
 
 impl ParameterWriteGate {
     pub fn reason_text(&self) -> String {
         self.reasons.join("; ")
+    }
+}
+
+/// Findings that only warn when writing (file type, header pattern, single odd lines).
+const ROUGH_ONLY: [&str; 3] = ["NOT_A_PARAMETER_FILE", "PARAM_DATA_OUTSIDE_GROUP", "PARAM_LINE_FORMAT"];
+
+/// Rough check of the content: at least one group head (`%…`) and one parameter line
+/// (`M` + 5 digits). `None` = looks like parameters.
+pub fn rough_structure_problem(data: &[u8]) -> Option<String> {
+    let text = decode_ascii(data);
+    let heads = text.lines().filter(|l| l.trim_start().starts_with('%')).count();
+    let params = text.lines().filter(|l| names::line_number(l.trim()).is_some()).count();
+    match (heads, params) {
+        (_, 0) => Some("Keine Parameterzeilen (M + 5 Ziffern) gefunden – das ist keine Parameterdatei.".into()),
+        (0, _) => Some("Keine Gruppenkopfzeile (%…) gefunden – das ist keine Parameterdatei.".into()),
+        _ => None,
     }
 }
 
@@ -367,31 +406,30 @@ pub struct GateInput<'a> {
 /// All conditions that must hold before a parameter write may even be offered.
 pub fn evaluate_parameter_write_gate(input: &GateInput<'_>) -> ParameterWriteGate {
     let mut reasons: Vec<String> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
     let mut diff = None;
-    match input.backup {
-        None => reasons.push("Keine Sicherung dieser Maschine - Parameter einmal auslesen".into()),
-        Some(backup) if !backup.complete => {
-            reasons.push("Letzte Sicherung ist unvollständig - erneut auslesen".into());
-        }
-        Some(_) => {}
-    }
     match input.candidate {
         None => reasons.push("Keine Parameterdatei zum Schreiben gewählt".into()),
         Some(candidate) => {
-            if candidate.analysis.has_errors() {
-                reasons.push("Parameterdatei enthält Prüffehler".into());
-            }
-            if candidate.payload.is_none() {
+            if let Some(error) = candidate.analysis.errors().next() {
+                reasons.push(format!("Parameterdatei: {}", error.message));
+            } else if candidate.payload.is_none() {
                 reasons.push("Transferdaten konnten nicht erzeugt werden".into());
             }
-            if let Some(backup) = input.backup {
-                let d = diff_parameters(&backup.data, &candidate.data, &backup.path_name, &candidate.name);
-                if d.identical() {
-                    reasons.push("Datei ist identisch mit der aktuellen Sicherung - nichts zu schreiben".into());
-                } else {
-                    reasons.extend(structure_reasons(backup, candidate));
+            match input.backup {
+                None => warnings.push("Keine Sicherung dieser Maschine – kein Vergleich, kein Rückweg".into()),
+                Some(backup) => {
+                    if !backup.complete {
+                        warnings.push("Die Sicherung ist unvollständig – Vergleich nur eingeschränkt".into());
+                    }
+                    let d = diff_parameters(&backup.data, &candidate.data, &backup.path_name, &candidate.name);
+                    if d.identical() {
+                        warnings.push("Datei ist identisch mit der Sicherung".into());
+                    } else {
+                        warnings.extend(structure_reasons(backup, candidate));
+                    }
+                    diff = Some(d);
                 }
-                diff = Some(d);
             }
         }
     }
@@ -401,7 +439,7 @@ pub fn evaluate_parameter_write_gate(input: &GateInput<'_>) -> ParameterWriteGat
     if input.busy {
         reasons.push("Ein anderer Vorgang läuft".into());
     }
-    ParameterWriteGate { allowed: reasons.is_empty(), reasons, diff }
+    ParameterWriteGate { allowed: reasons.is_empty(), reasons, warnings, diff }
 }
 
 /// Format, software version, machine number and checksum consistency against the backup.
@@ -461,11 +499,11 @@ mod tests {
     }
 
     #[test]
-    fn write_gate_needs_a_backup_and_a_change_only() {
+    fn write_gate_blocks_only_on_content_problems() {
         let p = profile();
         let g = gate(None, None);
         assert!(!g.allowed);
-        assert_eq!(g.reasons.len(), 2, "{:?}", g.reasons);
+        assert_eq!(g.reasons.len(), 1, "{:?}", g.reasons);
 
         // a value changed by hand, checksum left as it was: DeckelLink corrects it on the copy
         let b = real_backup(&p);
@@ -474,21 +512,42 @@ mod tests {
         assert_eq!(candidate.mismatched, 1);
         assert!(candidate.notes.iter().any(|n| n.starts_with("%MPG01: Prüfsumme")), "{:?}", candidate.notes);
         let g = gate(Some(&candidate), Some(&b));
-        assert!(g.allowed, "{:?}", g.reasons);
+        assert!(g.allowed && g.warnings.is_empty(), "{:?} {:?}", g.reasons, g.warnings);
         assert_eq!(g.diff.as_ref().unwrap().summary(), "2 geänderte, 0 hinzugefügte, 0 entfernte Zeile(n)");
 
-        // a backup of any age is enough; an incomplete one or an identical file is not
-        let old = ParameterBackupInfo { read_at: now() - Duration::days(400), ..b.clone() };
-        assert!(gate(Some(&candidate), Some(&old)).allowed);
-        let incomplete = ParameterBackupInfo { complete: false, ..b.clone() };
-        assert!(gate(Some(&candidate), Some(&incomplete)).reasons[0].contains("unvollständig"));
+        // without a backup: allowed, with a warning and no comparison
+        let g = gate(Some(&candidate), None);
+        assert!(g.allowed && g.diff.is_none());
+        assert!(g.warnings[0].contains("Keine Sicherung"));
+        // identical file or another machine: only warnings
         let same = ParameterCandidate::new("Y.par", b.data.clone(), &p);
         assert!(same.notes.is_empty(), "{:?}", same.notes);
-        assert!(gate(Some(&same), Some(&b)).reasons[0].contains("identisch"));
-        // another machine is refused
+        let g = gate(Some(&same), Some(&b));
+        assert!(g.allowed && g.warnings[0].contains("identisch"));
         let other = String::from_utf8_lossy(&b.data).replace("M65034 42", "M65034 43").replace("M01001 5", "M01001 6");
         let c4 = ParameterCandidate::new("Z.par", other.into_bytes(), &p);
-        assert!(gate(Some(&c4), Some(&b)).reasons.iter().any(|r| r.contains("Maschinennummer")));
+        let g = gate(Some(&c4), Some(&b));
+        assert!(g.allowed && g.warnings.iter().any(|r| r.contains("Maschinennummer")), "{g:?}");
+    }
+
+    #[test]
+    fn external_files_need_only_a_rough_structure() {
+        let p = profile();
+        // no head group, no `?`, no checksum, other extension: completed and writable
+        let external = ParameterCandidate::new("maschine.txt", b"%MPG03 (SPINDEL)\r\nM03001 4000\r\n".to_vec(), &p);
+        assert!(!external.analysis.has_errors(), "{:?}", external.analysis.findings);
+        assert!(external.payload.is_some());
+        assert!(String::from_utf8_lossy(&external.data).contains("?\r\n"), "checksum completed");
+        assert!(gate(Some(&external), None).allowed);
+        // not parameters at all
+        let nc = ParameterCandidate::new("teil.nc", b"%10\r\nN10 G0 X1\r\n".to_vec(), &p);
+        assert!(nc.analysis.has_errors());
+        let g = gate(Some(&nc), None);
+        assert!(!g.allowed && g.reasons[0].contains("Keine Parameterzeilen"), "{:?}", g.reasons);
+        assert!(rough_structure_problem(b"M01001 5\r\n").unwrap().contains("Gruppenkopfzeile"));
+        // umlauts stay an error (7-bit interface)
+        let umlaut = ParameterCandidate::new("u.par", "%MPG01 (A)\r\nM01001 Größe\r\n".as_bytes().to_vec(), &p);
+        assert!(!gate(Some(&umlaut), None).allowed);
     }
 
     #[test]

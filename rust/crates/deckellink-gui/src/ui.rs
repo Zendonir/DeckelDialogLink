@@ -1228,6 +1228,9 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
             lamp(ui, GREEN, "BEREIT – F3 zeigt die Änderungen und schreibt nach einem Klick");
         }
         gate_hint(ui, &gate.reasons);
+        for warning in &gate.warnings {
+            ui.label(RichText::new(format!("Hinweis: {warning}")).color(YELLOW));
+        }
         if let Some(progress) = &app.param.progress {
             progress_bar(ui, progress.percent());
         }
@@ -1842,14 +1845,20 @@ fn param_write(app: &mut DeckelApp, ui: &mut Ui) {
     mode_banner(ui, app.simulation(), &app.port_label());
     ui.add_space(8.0);
     let gate = app.parameter_gate();
-    if let (Some(candidate), Some(backup)) = (&app.param.candidate, app.param_backup()) {
+    if let Some(candidate) = &app.param.candidate {
+        let compared = app.param_backup().map_or_else(
+            || "– (keine Sicherung)".to_string(),
+            |b| format!("{} ({})", b.path_name, b.read_at.format("%d.%m.%Y %H:%M")),
+        );
+        let groups = candidate.structure().map(|s| s.summary()).unwrap_or_default();
         fields(
             ui,
             "param-write",
             &[
-                ("Datei", candidate.name.clone()),
-                ("Verglichen mit", format!("{} ({})", backup.path_name, backup.read_at.format("%d.%m.%Y %H:%M"))),
-                ("Änderungen", gate.diff.as_ref().map(ParameterDiff::summary).unwrap_or_default()),
+                ("Datei", format!("{} ({})", candidate.name, format_bytes(candidate.data.len()))),
+                ("Inhalt", groups),
+                ("Verglichen mit", compared),
+                ("Änderungen", gate.diff.as_ref().map(ParameterDiff::summary).unwrap_or_else(|| "–".into())),
             ],
         );
         if !candidate.notes.is_empty() {
@@ -1879,6 +1888,9 @@ fn param_write(app: &mut DeckelApp, ui: &mut Ui) {
                 ui.label(RichText::new(names::annotate(line)).monospace().color(color));
             }
         });
+    }
+    for warning in &gate.warnings {
+        ui.label(RichText::new(format!("Hinweis: {warning}")).color(ORANGE));
     }
     ui.label(RichText::new(PARAMETER_WRITE_NOTICE).color(DIM));
     ui.label("An der CNC: Parametereingabe freigeben (Schlüsselschalter/Schlüsselzahl) und Einlesen starten.");

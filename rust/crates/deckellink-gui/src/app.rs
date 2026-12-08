@@ -437,7 +437,8 @@ impl DeckelApp {
     }
 
     /// Backup the parameter file is compared with: the one read in this session, else the
-    /// newest complete saved one (of the same machine as the chosen file, if there is one).
+    /// newest complete saved one of the same machine as the chosen file (without a chosen
+    /// file: the newest). `None` = writing without comparison.
     pub fn param_backup(&self) -> Option<&ParameterBackupInfo> {
         if let Some(backup) = &self.param.backup {
             return Some(backup);
@@ -446,7 +447,7 @@ impl DeckelApp {
         let same_machine = |b: &&ParameterBackupInfo| {
             machine.as_ref().is_none_or(|m| b.structure().is_some_and(|s| &s.machine_number() == m))
         };
-        self.param.saved.iter().find(same_machine).or_else(|| self.param.saved.first())
+        self.param.saved.iter().find(same_machine)
     }
 
     pub fn push(&mut self, action: Action) {
@@ -578,10 +579,10 @@ impl DeckelApp {
             Action::ParamSelectFile(path) => self.select_parameter_file(&path),
             Action::ParamOpenFileDialog => {
                 let picked = rfd::FileDialog::new()
-                    .set_title("Parameterdatei zum Schreiben wählen")
+                    .set_title("Parameterdatei zum Schreiben wählen (jede Dateiart)")
                     .set_directory(ParameterArchive::new(&self.paths.root).directory)
-                    .add_filter("Parameterdateien", &["par", "txt", "TXT", "prm"])
                     .add_filter("Alle Dateien", &["*"])
+                    .add_filter("Parameterdateien", &["par", "txt", "TXT", "prm", "TAP", "tap", "D11", "d11"])
                     .pick_file();
                 if let Some(path) = picked {
                     self.select_parameter_file(&path);
@@ -1298,22 +1299,20 @@ impl DeckelApp {
 
     fn start_parameter_write(&mut self) {
         let gate = self.parameter_gate();
-        let (Some(candidate), Some(backup), Some(diff)) = (&self.param.candidate, self.param_backup(), &gate.diff)
-        else {
-            self.message = Some(format!("Parameter schreiben gesperrt: {}", gate.reason_text()));
-            return;
-        };
+        let Some(candidate) = &self.param.candidate else { return };
         let Some(payload) = candidate.payload.clone() else { return };
         if !gate.allowed {
-            self.message = Some(format!("Parameter schreiben gesperrt: {}", gate.reason_text()));
+            self.message = Some(format!("Parameter schreiben nicht möglich: {}", gate.reason_text()));
             return;
         }
+        let compared = self.param_backup().map_or_else(|| "keine".to_string(), |b| b.path_name.clone());
         self.log.warn(format!(
-            "Parameter schreiben bestätigt: Datei {} SHA-256 {} Sicherung {} Änderungen {} Modus {} Port {} Profil {}",
+            "Parameter schreiben bestätigt: Datei {} SHA-256 {} Sicherung {} Änderungen {} Hinweise {} Modus {} Port {} Profil {}",
             candidate.name,
             candidate.analysis.sha256,
-            backup.path_name,
-            diff.summary(),
+            compared,
+            gate.diff.as_ref().map_or_else(|| "ohne Vergleich".to_string(), ParameterDiff::summary),
+            gate.warnings.len(),
             if self.simulation() { "Simulation" } else { "REAL" },
             self.port_label(),
             self.param_profile().id

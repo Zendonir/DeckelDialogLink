@@ -190,9 +190,14 @@ fn parameter_write_with_one_confirmation() {
 
     h.act(Action::Navigate(Page::Parameters));
     h.act(Action::ParamSelectFile(candidate_file.clone()));
+    // without any backup writing is possible, with a warning
     let gate = h.app.parameter_gate();
-    assert!(!gate.allowed);
-    assert!(gate.reasons.iter().any(|r| r.contains("Keine Sicherung")), "{:?}", gate.reasons);
+    assert!(gate.allowed, "{:?}", gate.reasons);
+    assert!(gate.warnings.iter().any(|r| r.contains("Keine Sicherung")), "{:?}", gate.warnings);
+    h.act(Action::ParamRequestWrite);
+    assert_eq!(h.app.dialog, Some(Dialog::ParamWrite));
+    h.frame();
+    h.act(Action::CloseDialog);
     let candidate = h.app.param.candidate.clone().unwrap();
     assert_eq!(candidate.mismatched, 1, "{:?}", candidate.notes);
     assert_eq!(std::fs::read_to_string(&candidate_file).unwrap(), edited, "original file unchanged");
@@ -225,6 +230,33 @@ fn parameter_write_with_one_confirmation() {
     h.wait_idle();
     let (identical, text) = h.app.param.verify.clone().unwrap();
     assert!(!identical && text.contains("ABWEICHUNG"), "{text}");
+}
+
+#[test]
+fn external_file_of_any_type_without_backup() {
+    let mut h = Harness::new("params-external");
+    std::fs::create_dir_all(&h.root).unwrap();
+    let file = h.root.join("MASCHINE.TAP");
+    std::fs::write(&file, b"%MPG03 (SPINDEL)\r\nM03001 4000\r\nM03002 12\r\n").unwrap();
+    h.act(Action::Navigate(Page::Parameters));
+    h.act(Action::ParamSelectFile(file.clone()));
+    assert!(h.app.parameter_gate().allowed, "{:?}", h.app.parameter_gate().reasons);
+    h.act(Action::ParamRequestWrite);
+    h.frame();
+    h.act(Action::ParamConfirmWrite);
+    assert!(h.app.busy());
+    h.wait_idle();
+    assert!(h.app.param.last_written.is_some(), "{:?}", h.app.param.status);
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        b"%MPG03 (SPINDEL)\r\nM03001 4000\r\nM03002 12\r\n",
+        "original unchanged"
+    );
+    // an NC program is refused by the rough check
+    let nc = h.root.join("teil.nc");
+    std::fs::write(&nc, b"%10\r\nN10 G0 X1\r\n").unwrap();
+    h.act(Action::ParamSelectFile(nc));
+    assert!(!h.app.parameter_gate().allowed);
 }
 
 #[test]

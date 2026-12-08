@@ -68,8 +68,8 @@ fn plain_read_store_gate_write() {
         GateInput { candidate: Some(&candidate), backup: Some(&backup), simulation: true, port: "", busy: false };
     let gate = evaluate_parameter_write_gate(&input);
     assert!(gate.allowed, "{:?}", gate.reasons);
-    // without a backup or while another job runs the gate stays closed
-    assert!(!evaluate_parameter_write_gate(&GateInput { backup: None, ..input }).allowed);
+    // without a backup writing is possible (warning only); while another job runs it is not
+    assert!(evaluate_parameter_write_gate(&GateInput { backup: None, ..input }).allowed);
     assert!(!evaluate_parameter_write_gate(&GateInput { busy: true, ..input }).allowed);
 
     // write: exact bytes arrive, nothing added (no M30, no program start)

@@ -1,7 +1,7 @@
 //! Machine parameter commands (stage 3): check, compare, read into the archive, write with all locks.
 //!
-//! Writing: a backup read in the same run, a clean check, the diff, the write gate, one
-//! confirmation (`j`) and finally a verification read. Checksums and EOT are completed on a
+//! Writing: a backup read in the same run (skipped with `--ohne-sicherung`), a rough check of
+//! the content, the diff, the write gate, one confirmation (`j`) and a verification read. Checksums and EOT are completed on a
 //! copy. No remote parameter commands are ever sent.
 
 use std::io::BufRead;
@@ -176,28 +176,42 @@ pub fn param_write(args: &[String]) -> Result<ExitCode, String> {
     }
     let archive = archive_for(&options);
 
-    // Step 1: current backup from the machine (same run = same session).
-    if !wait_for_operator(&options, "\nSchritt 1/3 - Sicherung: Parameterausgabe an der CNC starten.") {
-        eprintln!("Abgebrochen - nichts geschrieben.");
-        return Ok(ExitCode::from(1));
-    }
-    let backup_read = read_into_archive(&options, &profile, &archive)?;
+    // Step 1: backup from the machine (same run), unless the operator writes without one.
     let clock = SystemClock::default();
-    let backup = ParameterBackupInfo {
-        path_name: file_name(&backup_read.stored.path),
-        data: backup_read.program.normalized.clone(),
-        read_at: clock.now(),
-        profile_id: profile.id.clone(),
-        port: backup_read.port.clone(),
-        complete: backup_read.stored.complete(),
+    let target_label = options
+        .port
+        .clone()
+        .or_else(|| options.tcp.clone())
+        .or_else(|| options.rfc2217.clone())
+        .unwrap_or_else(|| "SIMULATOR".into());
+    let backup = if options.no_backup {
+        eprintln!("\nOhne Sicherung: kein Vergleich, kein Rückweg.");
+        None
+    } else {
+        if !wait_for_operator(&options, "\nSchritt 1/3 - Sicherung: Parameterausgabe an der CNC starten.") {
+            eprintln!("Abgebrochen - nichts geschrieben.");
+            return Ok(ExitCode::from(1));
+        }
+        let backup_read = read_into_archive(&options, &profile, &archive)?;
+        Some(ParameterBackupInfo {
+            path_name: file_name(&backup_read.stored.path),
+            data: backup_read.program.normalized.clone(),
+            read_at: clock.now(),
+            profile_id: profile.id.clone(),
+            port: backup_read.port.clone(),
+            complete: backup_read.stored.complete(),
+        })
     };
     let gate = evaluate_parameter_write_gate(&GateInput {
         candidate: Some(&candidate),
-        backup: Some(&backup),
+        backup: backup.as_ref(),
         simulation: options.sim,
-        port: &backup_read.port,
+        port: &target_label,
         busy: false,
     });
+    for warning in &gate.warnings {
+        eprintln!("Hinweis: {warning}");
+    }
     if let Some(diff) = &gate.diff {
         println!("\nÄnderungen gegenüber der Sicherung: {}", diff.summary());
         println!("{}", diff.diff_text);
@@ -219,13 +233,13 @@ pub fn param_write(args: &[String]) -> Result<ExitCode, String> {
     eprintln!(
         "\nSchritt 2/3 - Schreiben ({mode})\nAnschluss {}, Profil {} ({}), Protokoll {}\nDatei {} (SHA-256 {}…), Sicherung {}\n\
          Parametereingabe an der CNC freigeben (Schlüsselschalter/Schlüsselzahl) und Einlesen starten.\n{PARAMETER_WRITE_NOTICE}",
-        backup_read.port,
+        target_label,
         profile.display_name,
         profile.verification_status.label(),
         profile.protocol.mode.label(),
         candidate.name,
         candidate.analysis.sha256.get(..16).unwrap_or_default(),
-        backup.path_name
+        backup.as_ref().map_or("keine", |b| b.path_name.as_str())
     );
     if !ask("Jetzt schreiben? (j eintippen, alles andere bricht ab): ", "j") {
         eprintln!("Parameter wurden nicht geschrieben.");

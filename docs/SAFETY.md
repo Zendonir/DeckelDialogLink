@@ -67,7 +67,7 @@ Im Nachladebetrieb arbeitet die Maschine, während Daten übertragen werden. Zus
 
 ## Maschinenparameter
 
-Rust-Version (Entscheidung des Benutzers vom 08.12.2026): Schreiben braucht eine vollständige Sicherung derselben Maschine (beliebig alt), eine fehlerfreie Datei mit gleichem Softwarestand und gleicher Maschinennummer, den Vergleich und **eine** Bestätigung im Fenster mit den Änderungen; Prüfsummen und EOT ergänzt DeckelLink auf einer Kopie. Danach Kontrolle durch erneutes Auslesen. Die Python-Version behält ihre bisherigen Sperren (Details: [PARAMETERS.md](PARAMETERS.md)). Die Parametereingabe muss an der CNC durch eine berechtigte Person freigegeben werden – DeckelLink kann sie nicht freischalten.
+Rust-Version (Entscheidungen des Benutzers vom 08.12.2026): Schreiben braucht eine Datei, deren Inhalt grob wie Parameter aussieht (Dateiart egal), und **eine** Bestätigung im Fenster. Eine Sicherung ist freiwillig; gibt es eine derselben Maschine, zeigt das Fenster den Vergleich und Abweichungen als Hinweis. Ohne Sicherung gibt es keinen Rückweg. Prüfsummen und EOT ergänzt DeckelLink auf einer Kopie. Danach Kontrolle durch erneutes Auslesen empfohlen. Die Python-Version behält ihre bisherigen Sperren (Details: [PARAMETERS.md](PARAMETERS.md)). Die Parametereingabe muss an der CNC durch eine berechtigte Person freigegeben werden – DeckelLink kann sie nicht freischalten.
 
 ## Sicherheitshinweis (Wortlaut)
 

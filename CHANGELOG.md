@@ -10,7 +10,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 - **Programme senden:** Warnungen werden im Bestätigungsfenster angezeigt, müssen aber nicht mehr abgehakt werden. Beim Nachladebetrieb entfällt der Pflichthaken. Ein Klick auf STARTEN genügt.
 - **CNC-Dateien:** Werkzeugtabelle schreiben und Umbenennen ohne Eintippen. Sicherung, Rücklesen und Rückschreiben bei Fehlern bleiben automatisch. Löschen verlangt weiter die getippte Nummer.
 - **Automatischer Empfang:** Erfolgsmeldungen schließen sich nach 6 s von selbst. Probleme bleiben stehen, bis man sie schließt.
-- Kommandozeile: `param-write` braucht kein `--freischalten` mehr, vor dem Senden genügt `j`.
+- **Parameter auch ohne Sicherung und aus externen Dateien schreiben:** Es muss vorher nichts ausgelesen sein. Jede Datei kann gewählt werden, auch per Ziehen auf die Seite, die Dateiart ist egal. DeckelLink prüft nur grob den Inhalt (Gruppenkopf `%…`, Parameterzeilen `M` + 5 Ziffern, 7-Bit-Text). Fehlende Kopfgruppe, abweichende Einzelzeilen, andere Maschinennummer oder anderer Softwarestand erscheinen nur als Hinweis im Bestätigungsfenster. Ohne Sicherung steht dort „kein Vergleich, kein Rückweg“.
+- Kommandozeile: `param-write` braucht kein `--freischalten` mehr, vor dem Senden genügt `j`. Mit `--ohne-sicherung` wird vorher nichts ausgelesen.
 
 ### Neu
 - **Parameterwert direkt ändern:** In der Parameterliste „Ändern“ anklicken, Wert eintippen, „Übernehmen“. DeckelLink speichert die geänderte Fassung als neue Datei unter `parameters/bearbeitet` (nichts wird überschrieben) und wählt sie zum Schreiben.

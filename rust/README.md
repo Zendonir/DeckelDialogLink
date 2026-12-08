@@ -69,7 +69,7 @@ Die Kopfleiste zeigt die eingestellte Schnittstelle grün, oder orange „KEINE 
 - Gesendet wird erst nach einem Bestätigungsfenster unmittelbar vor der Übertragung (Datei, Profil, Schnittstelle, Aufbereitung, Warnungen). Ein Klick genügt; Warnungen werden dort angezeigt, aber nicht mehr extra abgehakt.
 - Der Nachladebetrieb ist nur mit einem LSV2-Profil möglich; DeckelLink startet nie die Bearbeitung.
 - Alle Port-Zugriffe laufen in einem Hintergrund-Thread; „Abbrechen“ wirkt sofort.
-- Maschinenparameter: ein Fenster mit dem Vergleich zur Sicherung derselben Maschine, ein Klick; Prüfsummen und EOT ergänzt DeckelLink; danach Kontrolle durch erneutes Auslesen.
+- Maschinenparameter: jede Datei, deren Inhalt grob wie Parameter aussieht, auch ohne vorherige Sicherung; ein Fenster (mit Vergleich, falls eine Sicherung derselben Maschine da ist), ein Klick; Prüfsummen und EOT ergänzt DeckelLink; danach Kontrolle durch erneutes Auslesen.
 - Originaldateien werden nie verändert, nichts wird still überschrieben.
 
 Bedienung: Softkeys F1–F8 (auch über die Tasten F1–F8), Esc bricht ab, Strg+1…8 wählt eine Seite, Strg+O öffnet eine Datei, Strg+Plus/Minus/0 ändern die Schriftgröße. Eine Datei auf das Fenster ziehen lädt sie (gesendet wird nichts).
@@ -109,9 +109,9 @@ Mit einem LSV2-Profil wird an einer realen Schnittstelle nach dem DNC-Protokoll 
 **Maschinenparameter** werden nur als Datei übertragen. Zum Auslesen startet man die Ausgabe an der CNC. Geschrieben wird nur in eine Parametereingabe, die an der CNC freigegeben ist. Fernbefehle gibt es nicht. `param-write` läuft so ab:
 
 1. Prüfsummen und EOT werden auf einer Kopie ergänzt (die Datei selbst bleibt unverändert).
-2. Im selben Aufruf wird eine Sicherung ausgelesen und ins Archiv gelegt.
-3. Die Datei ist fehlerfrei; Dateiformat, Softwarestand und Maschinennummer passen zur Sicherung.
-4. Der Vergleich mit der Sicherung wird angezeigt; vor dem Senden einmal `j` eingeben.
+2. Im selben Aufruf wird eine Sicherung ausgelesen und ins Archiv gelegt – mit `--ohne-sicherung` entfällt das.
+3. Der Inhalt wird grob geprüft (Gruppenkopf, Parameterzeilen, 7-Bit-Text); die Dateiart ist egal.
+4. Der Vergleich mit der Sicherung und Hinweise (z. B. andere Maschinennummer) werden angezeigt; vor dem Senden einmal `j` eingeben.
 5. Danach werden die Parameter zur Kontrolle erneut ausgelesen und mit der geschriebenen Datei verglichen.
 
 Die Option `--freischalten` wird für alte Aufrufe noch angenommen, ist aber nicht mehr nötig.

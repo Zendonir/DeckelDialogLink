@@ -55,7 +55,7 @@ Verwendung:
   deckellink-cli param-diff <alt> <neu>            Parameterdateien vergleichen
   deckellink-cli param-read (--port ... | --sim) [--profile ...] [--archiv DIR]
                                                    Parameterausgabe der CNC sichern (DIR/parameters, nie überschrieben)
-  deckellink-cli param-write <datei> (--port ... | --sim) [--profile ...] [--archiv DIR]
+  deckellink-cli param-write <datei> (--port ... | --sim) [--ohne-sicherung] [--profile ...] [--archiv DIR]
                                                    Parameter schreiben: nur mit Profilfreigabe, Freischaltung,
                                                    frischer Sicherung, Vergleich, getippter Bestätigung
                                                    und anschließender Kontrolle durch erneutes Auslesen
@@ -444,6 +444,8 @@ struct Options {
     sim: bool,
     archive: Option<String>,
     drip: bool,
+    /// `param-write` without reading a backup first.
+    no_backup: bool,
 }
 
 fn parse_options(args: &[String]) -> Result<Options, String> {
@@ -460,6 +462,7 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
             // accepted for old scripts, no longer needed
             "--freischalten" => {}
             "--drip" => options.drip = true,
+            "--ohne-sicherung" => options.no_backup = true,
             _ => options.positional.push(arg.clone()),
         }
     }
