@@ -12,7 +12,7 @@ use deckellink_core::model::VerificationStatus;
 use deckellink_core::nc::{Finding, Severity};
 use deckellink_core::parameters::fileformat::{check_checksums, decode_ascii};
 use deckellink_core::parameters::names;
-use deckellink_core::parameters::{ParameterDiff, PARAMETER_WRITE_NOTICE, WRITE_CONFIRMATION_PHRASE};
+use deckellink_core::parameters::{ParameterDiff, PARAMETER_WRITE_NOTICE};
 use deckellink_core::profile::safety_warnings;
 use deckellink_core::transfer::{Direction, SendState};
 
@@ -178,13 +178,9 @@ pub fn softkeys(app: &DeckelApp) -> [Option<Softkey>; 8] {
             [
                 styled("PARAMETER\nAUSLESEN", Action::ParamRead, app.receive_gate().allowed, KeyStyle::Transfer),
                 key("DATEI\nWÄHLEN", Action::ParamOpenFileDialog, idle),
-                if app.param.unlocked {
-                    key("SCHREIBEN\nSPERREN", Action::ParamLock, idle)
-                } else {
-                    key("FREI-\nSCHALTEN", Action::ParamRequestUnlock, idle)
-                },
-                None,
                 styled("PARAMETER\nSCHREIBEN", Action::ParamRequestWrite, gate.allowed, KeyStyle::Transfer),
+                None,
+                None,
                 None,
                 None,
                 cancel,
@@ -840,11 +836,21 @@ fn transfer_page(app: &mut DeckelApp, ui: &mut Ui) {
         });
         screen_box(right, "Prüfung", |ui| {
             findings_list(ui, &program.analysis.findings);
-            if program.analysis.has_warnings() {
-                let mut ack = app.ack_warnings;
-                if ui.checkbox(&mut ack, "Warnungen gelesen und bestätigt").changed() {
-                    app.ack_warnings = ack;
-                }
+            if !program.firmware_hints.is_empty() {
+                message(
+                    ui,
+                    Tone::Info,
+                    "Hinweise aus der Firmware-Analyse (7.07, nicht an der Maschine geprüft)",
+                    |ui| {
+                        for hint in &program.firmware_hints {
+                            ui.label(format!("- {hint}"));
+                        }
+                        ui.label(
+                            RichText::new("Die Steuerung nimmt das vermutlich nicht an. Senden bleibt möglich.")
+                                .color(DIM),
+                        );
+                    },
+                );
             }
             if app.profile.transfer.append_program_end && !program.analysis.has_program_end {
                 let mut append = app.append_end;
@@ -1048,25 +1054,28 @@ fn diff_view(ui: &mut Ui, title: &str, diff: &ParameterDiff) {
     });
 }
 
-/// Parameters of the backup (else of the chosen file) with their names, filterable.
+/// Parameters of the chosen file (else of the backup) with their names, filterable; a value
+/// can be changed here (creates an edited copy that becomes the file to write).
 fn parameter_list(app: &mut DeckelApp, ui: &mut Ui) {
-    let source = match (&app.param.backup, &app.param.candidate) {
-        (Some(backup), _) => Some(("Sicherung", decode_ascii(&backup.data))),
-        (None, Some(candidate)) => Some(("Parameterdatei", decode_ascii(&candidate.data))),
+    let source = match (&app.param.candidate, app.param_backup()) {
+        (Some(candidate), _) => Some(("Parameterdatei", decode_ascii(&candidate.data))),
+        (None, Some(backup)) => Some(("Sicherung", decode_ascii(&backup.data))),
         (None, None) => None,
     };
     let Some((origin, text)) = source else { return };
     let filter = app.param.filter.trim().to_lowercase();
-    let rows: Vec<(String, String)> = text
+    let rows: Vec<(usize, String, String)> = text
         .lines()
-        .filter_map(|line| {
+        .enumerate()
+        .filter_map(|(index, line)| {
             let number = names::line_number(line)?;
             let name = names::parameter_name(number).map(|n| n.german).unwrap_or("–");
             let hit =
                 filter.is_empty() || line.to_lowercase().contains(&filter) || name.to_lowercase().contains(&filter);
-            hit.then(|| (line.trim_end().to_string(), name.to_string()))
+            hit.then(|| (index, line.trim_end().to_string(), name.to_string()))
         })
         .collect();
+    let idle = !app.busy();
     screen_box(ui, &format!("Parameter der {origin} ({} angezeigt)", rows.len()), |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Suche:").monospace().color(DIM));
@@ -1078,29 +1087,55 @@ fn parameter_list(app: &mut DeckelApp, ui: &mut Ui) {
         });
         ui.label(
             RichText::new(format!(
-                "Namen aus der Firmware-Analyse (Software 7.07, {} Namen) – Zuordnung nicht an der Maschine bestätigt, nur zur Orientierung.",
+                "Namen aus der Firmware-Analyse (Software 7.07, {} Namen) – Zuordnung nicht an der Maschine bestätigt. \
+                 „Ändern“ legt eine Kopie mit richtigen Prüfsummen an; geschrieben wird erst mit F3.",
                 names::known_names()
             ))
             .color(DIM),
         );
-        let row_height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
+        let row_height = ui.text_style_height(&egui::TextStyle::Body) + 8.0;
+        let mut apply: Option<(usize, String)> = None;
         ScrollArea::vertical().max_height(320.0).id_salt("param-list").show_rows(
             ui,
             row_height,
             rows.len(),
             |ui, range| {
                 ui.set_width(ui.available_width());
-                for (line, name) in rows.get(range).unwrap_or_default() {
+                for (index, line, name) in rows.get(range).unwrap_or_default() {
                     ui.horizontal(|ui| {
-                        ui.add_sized(
-                            [220.0, row_height],
-                            egui::Label::new(RichText::new(line).monospace().color(TEXT)).truncate(),
-                        );
+                        match &mut app.param.edit {
+                            Some((editing, value)) if editing == index => {
+                                let number = line.get(..6).unwrap_or_default();
+                                ui.label(RichText::new(number).monospace().color(YELLOW));
+                                let field = ui.add(egui::TextEdit::singleline(value).desired_width(130.0));
+                                let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                if ui.small_button("Übernehmen").clicked() || enter {
+                                    apply = Some((*index, value.clone()));
+                                }
+                                if ui.small_button("Abbrechen").clicked() {
+                                    app.param.edit = None;
+                                }
+                            }
+                            _ => {
+                                ui.add_sized(
+                                    [220.0, row_height],
+                                    egui::Label::new(RichText::new(line).monospace().color(TEXT)).truncate(),
+                                );
+                                if ui.add_enabled(idle, egui::Button::new("Ändern").small()).clicked() {
+                                    let value = line.get(7..).unwrap_or_default().trim().to_string();
+                                    app.param.edit = Some((*index, value));
+                                }
+                            }
+                        }
                         ui.label(RichText::new(name).color(CYAN));
                     });
                 }
             },
         );
+        if let Some((line, value)) = apply {
+            app.param.edit = None;
+            app.push(Action::ParamSetValue { line, value });
+        }
     });
 }
 
@@ -1127,7 +1162,8 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
             if app.param.received_bytes > 0 && app.busy() {
                 ui.label(format!("{} empfangen", format_bytes(app.param.received_bytes)));
             }
-            match &app.param.backup {
+            let saved = app.param.backup.is_none();
+            match app.param_backup().cloned() {
                 Some(backup) => fields(
                     ui,
                     "backup",
@@ -1135,13 +1171,23 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
                         ("Datei", backup.path_name.clone()),
                         ("Größe", format_bytes(backup.data.len())),
                         ("SHA-256", backup.sha256().get(..16).unwrap_or_default().to_string()),
-                        ("Ausgelesen", backup.read_at.format("%H:%M:%S").to_string()),
+                        (
+                            "Ausgelesen",
+                            format!(
+                                "{}{}",
+                                backup.read_at.format("%d.%m.%Y %H:%M"),
+                                if saved { " (gespeicherte Sicherung)" } else { "" }
+                            ),
+                        ),
                         ("Struktur", backup.structure().map(|s| s.summary()).unwrap_or_default()),
                         ("Prüfsummen", check_checksums(&backup.data).summary()),
                     ],
                 ),
                 None => {
-                    ui.label(RichText::new("Keine Sicherung in dieser Sitzung.").color(DIM));
+                    ui.label(
+                        RichText::new("Noch keine Sicherung – einmal PARAMETER AUSLESEN (Ausgabe an der CNC starten).")
+                            .color(DIM),
+                    );
                 }
             }
             if let Some((ok, text)) = app.param.verify.clone() {
@@ -1161,6 +1207,11 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
                         ("Prüfsummen", check_checksums(&candidate.data).summary()),
                     ],
                 );
+                if !candidate.notes.is_empty() {
+                    ui.label(
+                        RichText::new(format!("Beim Schreiben ergänzt: {}", candidate.notes.join("; "))).color(CYAN),
+                    );
+                }
                 findings_list(ui, &candidate.analysis.findings);
             }
             None => {
@@ -1171,13 +1222,12 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
     if let Some(error) = app.param.error.clone() {
         error_panel(ui, &error);
     }
-    screen_box(ui, "3  Schreiben (F3 Freischalten, F5 Schreiben)", |ui| {
-        if app.param.unlocked {
-            lamp(ui, ORANGE, "SCHREIBFUNKTION FÜR DIESE SITZUNG FREIGESCHALTET");
-        } else {
-            lamp(ui, DIM, "SCHREIBFUNKTION GESPERRT");
+    screen_box(ui, "3  Schreiben (F3)", |ui| {
+        let gate = app.parameter_gate();
+        if gate.allowed {
+            lamp(ui, GREEN, "BEREIT – F3 zeigt die Änderungen und schreibt nach einem Klick");
         }
-        gate_hint(ui, &app.parameter_gate().reasons);
+        gate_hint(ui, &gate.reasons);
         if let Some(progress) = &app.param.progress {
             progress_bar(ui, progress.percent());
         }
@@ -1584,11 +1634,8 @@ fn dialogs(app: &mut DeckelApp, ctx: &egui::Context) {
     let modal = egui::Modal::new(egui::Id::unique("deckellink-dialog")).show(ctx, |ui| {
         ui.set_max_width(680.0);
         match dialog {
-            Dialog::ConfirmSend { drip_feed, drip_ack, suppress } => {
-                confirm_send(app, ui, drip_feed, drip_ack, suppress)
-            }
-            Dialog::ParamUnlock => param_unlock(app, ui),
-            Dialog::ParamWrite { phrase, ack } => param_write(app, ui, phrase, ack),
+            Dialog::ConfirmSend { drip_feed, suppress } => confirm_send(app, ui, drip_feed, suppress),
+            Dialog::ParamWrite => param_write(app, ui),
             Dialog::DeleteProfile => crate::ui_extra::delete_profile_dialog(app, ui),
             Dialog::MarkVerified => crate::ui_extra::mark_verified_dialog(app, ui),
             Dialog::RunFinished { title, lines } => run_finished_dialog(app, ui, &title, &lines),
@@ -1639,7 +1686,7 @@ fn mode_fill(simulation: bool) -> Option<(Color32, Color32)> {
     Some(if simulation { (SIM_FILL, SIM_TEXT) } else { (REAL_FILL, REAL_TEXT) })
 }
 
-fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack: bool, mut suppress: bool) {
+fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut suppress: bool) {
     dialog_title(ui, if drip_feed { "Nachladebetrieb bestätigen" } else { "Übertragung bestätigen" });
     let simulation = app.simulation();
     mode_banner(ui, simulation, &app.port_label());
@@ -1670,7 +1717,7 @@ fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack:
                 ui.radio_value(&mut drip, true, "Nachladebetrieb");
             });
             if drip != drip_feed {
-                app.dialog = Some(Dialog::ConfirmSend { drip_feed: drip, drip_ack: false, suppress });
+                app.dialog = Some(Dialog::ConfirmSend { drip_feed: drip, suppress });
             }
         });
     }
@@ -1729,20 +1776,11 @@ fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack:
         });
     }
     let warnings: Vec<String> = program.analysis.warnings().map(|w| w.message.clone()).collect();
-    let mut warnings_ok = true;
     if !warnings.is_empty() {
-        let title = if app.ack_warnings { "Bestätigte Warnungen" } else { "Warnungen" };
-        message(ui, Tone::Warn, title, |ui| {
+        // shown here; starting the transfer counts as having seen them
+        message(ui, Tone::Warn, "Warnungen", |ui| {
             for warning in &warnings {
                 ui.label(format!("- {warning}"));
-            }
-            if held.is_some() && !app.ack_warnings {
-                // the CNC is waiting: the warnings are confirmed here instead of on the send page
-                let mut ack = false;
-                if ui.checkbox(&mut ack, "Warnungen geprüft und akzeptiert").changed() {
-                    app.ack_warnings = ack;
-                }
-                warnings_ok = false;
             }
         });
     }
@@ -1772,15 +1810,6 @@ fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack:
     if drip_feed {
         message(ui, Tone::Error, "Nachladebetrieb", |ui| {
             ui.label(DRIP_FEED_NOTICE);
-            if ui
-                .checkbox(
-                    &mut drip_ack,
-                    "Ich habe verstanden: Die Maschine muss bei Störungen an der CNC angehalten werden.",
-                )
-                .changed()
-            {
-                app.dialog = Some(Dialog::ConfirmSend { drip_feed, drip_ack, suppress });
-            }
         });
     }
     let show_notice = app.config.show_safety_notice && !simulation;
@@ -1788,7 +1817,7 @@ fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack:
         message(ui, Tone::Warn, "Sicherheitshinweis", |ui| {
             ui.label(SAFETY_NOTICE);
             if ui.checkbox(&mut suppress, "Sicherheitshinweis künftig nicht mehr anzeigen").changed() {
-                app.dialog = Some(Dialog::ConfirmSend { drip_feed, drip_ack, suppress });
+                app.dialog = Some(Dialog::ConfirmSend { drip_feed, suppress });
             }
         });
     }
@@ -1799,8 +1828,7 @@ fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack:
     } else {
         "ÜBERTRAGUNG STARTEN"
     };
-    let (cancelled, confirmed) =
-        dialog_keys(ui, "ABBRUCH", label, (!drip_feed || drip_ack) && warnings_ok, mode_fill(simulation));
+    let (cancelled, confirmed) = dialog_keys(ui, "ABBRUCH", label, true, mode_fill(simulation));
     if cancelled {
         app.push(Action::CloseConfirm);
     }
@@ -1809,66 +1837,53 @@ fn confirm_send(app: &mut DeckelApp, ui: &mut Ui, drip_feed: bool, mut drip_ack:
     }
 }
 
-fn param_unlock(app: &mut DeckelApp, ui: &mut Ui) {
-    dialog_title(ui, "Parameter schreiben freischalten");
-    message(ui, Tone::Error, "Maschinenparameter", |ui| {
-        ui.label(PARAMETER_WRITE_NOTICE);
-    });
-    ui.label("Schreibfunktion für diese Sitzung freischalten?");
-    let (cancelled, confirmed) = dialog_keys(ui, "NEIN", "JA, FREISCHALTEN", true, None);
-    if cancelled {
-        app.push(Action::CloseDialog);
-    }
-    if confirmed {
-        app.push(Action::ParamConfirmUnlock);
-    }
-}
-
-fn param_write(app: &mut DeckelApp, ui: &mut Ui, mut phrase: String, mut ack: bool) {
+fn param_write(app: &mut DeckelApp, ui: &mut Ui) {
     dialog_title(ui, "Maschinenparameter schreiben");
     mode_banner(ui, app.simulation(), &app.port_label());
     ui.add_space(8.0);
     let gate = app.parameter_gate();
-    if let (Some(candidate), Some(backup)) = (&app.param.candidate, &app.param.backup) {
+    if let (Some(candidate), Some(backup)) = (&app.param.candidate, app.param_backup()) {
         fields(
             ui,
             "param-write",
             &[
-                (
-                    "Datei",
-                    format!(
-                        "{} (SHA-256 {}…)",
-                        candidate.name,
-                        candidate.analysis.sha256.get(..16).unwrap_or_default()
-                    ),
-                ),
-                ("Sicherung", backup.path_name.clone()),
+                ("Datei", candidate.name.clone()),
+                ("Verglichen mit", format!("{} ({})", backup.path_name, backup.read_at.format("%d.%m.%Y %H:%M"))),
                 ("Änderungen", gate.diff.as_ref().map(ParameterDiff::summary).unwrap_or_default()),
-                (
-                    "Anschluss",
-                    format!(
-                        "{} | {} | {}",
-                        app.port_label(),
-                        app.profile.display_name,
-                        app.profile.protocol.mode.label()
-                    ),
-                ),
             ],
         );
+        if !candidate.notes.is_empty() {
+            let tone = if candidate.mismatched > 0 { Tone::Warn } else { Tone::Info };
+            message(ui, tone, "Wird beim Schreiben ergänzt (Kopie, Originaldatei bleibt unverändert)", |ui| {
+                for note in &candidate.notes {
+                    ui.label(note);
+                }
+                if candidate.mismatched > 0 {
+                    ui.label(
+                        RichText::new(
+                            "Prüfsummen passten nicht zum Inhalt: Datei wurde von Hand geändert oder ist beschädigt.",
+                        )
+                        .color(ORANGE),
+                    );
+                }
+            });
+        }
     }
-    message(ui, Tone::Error, "Maschinenparameter", |ui| {
-        ui.label(PARAMETER_WRITE_NOTICE);
-    });
-    ui.label("Vorher: Parametereingabe an der CNC freigeben (Schlüsselschalter/Schlüsselzahl) und Einlesen starten.");
-    let mut changed =
-        ui.checkbox(&mut ack, "Ich habe die Änderungen geprüft und bin zum Schreiben berechtigt.").changed();
-    ui.label(format!("Zur Bestätigung eingeben: {WRITE_CONFIRMATION_PHRASE}"));
-    changed |= ui.add(egui::TextEdit::singleline(&mut phrase).desired_width(280.0)).changed();
-    if changed {
-        app.dialog = Some(Dialog::ParamWrite { phrase: phrase.clone(), ack });
+    if let Some(diff) = &gate.diff {
+        ScrollArea::vertical().max_height(220.0).id_salt("param-write-diff").show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for line in diff.diff_text.lines().filter(|l| {
+                (l.starts_with('+') || l.starts_with('-')) && !l.starts_with("+++") && !l.starts_with("---")
+            }) {
+                let color = if line.starts_with('+') { GREEN } else { RED };
+                ui.label(RichText::new(names::annotate(line)).monospace().color(color));
+            }
+        });
     }
-    let ready = gate.allowed && ack && phrase.trim() == WRITE_CONFIRMATION_PHRASE;
-    let (cancelled, confirmed) = dialog_keys(ui, "ABBRUCH", "PARAMETER SCHREIBEN", ready, mode_fill(app.simulation()));
+    ui.label(RichText::new(PARAMETER_WRITE_NOTICE).color(DIM));
+    ui.label("An der CNC: Parametereingabe freigeben (Schlüsselschalter/Schlüsselzahl) und Einlesen starten.");
+    let (cancelled, confirmed) =
+        dialog_keys(ui, "ABBRUCH", "PARAMETER SCHREIBEN", gate.allowed, mode_fill(app.simulation()));
     if cancelled {
         app.push(Action::CloseDialog);
     }

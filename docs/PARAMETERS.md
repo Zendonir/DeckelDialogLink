@@ -56,7 +56,9 @@ Mehrfach vorkommende Parameternummern innerhalb einer Gruppe sind zulässig (z. 
 
 ## Schreiben – Schutzmechanismen
 
-Die Schaltfläche **Parameter an Maschine schreiben …** wird nur aktiv, wenn **alle** Bedingungen erfüllt sind:
+> **Rust-Version (ab 0.10.0-alpha.15, Entscheidung des Benutzers vom 08.12.2026 „ein Fenster“):** Es gibt keine Profilfreigabe, keine Freischaltung pro Sitzung und keinen getippten Satz mehr. F3 öffnet **ein** Fenster mit dem Vergleich zur Sicherung (geänderte Zeilen mit Parameternamen), ein Klick auf PARAMETER SCHREIBEN sendet. Als Sicherung zählt die in dieser Sitzung ausgelesene oder die neueste vollständige gespeicherte Sicherung derselben Maschine, gleich wie alt. Prüfsummen und das Übertragungsende EOT ergänzt DeckelLink auf einer Kopie selbst (die Formel stimmt mit allen 23 Gruppen der 7.07-Sicherung überein); dadurch lassen sich Werte auch von Hand ändern – direkt in der Parameterliste mit „Ändern“ (die geänderte Fassung wird als neue Datei unter `parameters/bearbeitet` gespeichert). Die Kontrolle durch erneutes Auslesen bleibt. Die folgende Liste beschreibt die eingefrorene Python-Version.
+
+Die Schaltfläche **Parameter an Maschine schreiben …** (Python-Version) wird nur aktiv, wenn **alle** Bedingungen erfüllt sind:
 
 1. Das Profil erlaubt das Schreiben (`parameters.allow_write`, Reiter *Maschinenparameter* im Profil-Editor). **Standard: aus** – auch in allen mitgelieferten Profilen. Das Ändern erzeugt eine Profilkopie.
 2. Die Schreibfunktion ist **für diese Sitzung freigeschaltet** (Checkbox + Warnhinweis). Die Freischaltung wird nicht gespeichert und endet beim Beenden.

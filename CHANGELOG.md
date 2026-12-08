@@ -4,7 +4,17 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ## [Unveröffentlicht]
 
+### Geändert – weniger Meldungen und Haken (Entscheidung des Benutzers vom 08.12.2026)
+- **Maschinenparameter schreiben mit einem Fenster:** Keine Profilfreigabe, keine Freischaltung pro Sitzung, kein getippter Satz „PARAMETER SCHREIBEN“ mehr. F3 zeigt die geänderten Zeilen mit Parameternamen, ein Klick schreibt. Als Sicherung genügt die neueste vollständige gespeicherte Sicherung derselben Maschine, egal wie alt. Ausgelesen werden muss also nicht vor jedem Schreiben. Softwarestand und Maschinennummer müssen weiter passen. Die Kontrolle durch erneutes Auslesen bleibt.
+- **Prüfsummen und EOT in Parameterdateien ergänzt DeckelLink selbst** (auf einer Kopie). Damit lassen sich Werte von Hand ändern, ohne die Prüfsumme auszurechnen.
+- **Programme senden:** Warnungen werden im Bestätigungsfenster angezeigt, müssen aber nicht mehr abgehakt werden. Beim Nachladebetrieb entfällt der Pflichthaken. Ein Klick auf STARTEN genügt.
+- **CNC-Dateien:** Werkzeugtabelle schreiben und Umbenennen ohne Eintippen. Sicherung, Rücklesen und Rückschreiben bei Fehlern bleiben automatisch. Löschen verlangt weiter die getippte Nummer.
+- **Automatischer Empfang:** Erfolgsmeldungen schließen sich nach 6 s von selbst. Probleme bleiben stehen, bis man sie schließt.
+- Kommandozeile: `param-write` braucht kein `--freischalten` mehr, vor dem Senden genügt `j`.
+
 ### Neu
+- **Parameterwert direkt ändern:** In der Parameterliste „Ändern“ anklicken, Wert eintippen, „Übernehmen“. DeckelLink speichert die geänderte Fassung als neue Datei unter `parameters/bearbeitet` (nichts wird überschrieben) und wählt sie zum Schreiben.
+- **Hinweise aus der Firmware-Analyse (NPP 7.07) beim Senden:** Zahlen mit mehr als 7 Vor- oder 6 Nachkommastellen, Kleinbuchstaben, „;“, „@“ und Tabulatoren außerhalb von Klammern bzw. Anführungszeichen werden als Hinweis gemeldet. Laut Analyse nimmt die Steuerung das nicht an. Die Hinweise blockieren nichts.
 - **Verrundungsradius `RV` (Software 7.07):** Seit dem Update zeigt die Werkzeugseite der Steuerung zusätzlich „Verrundungsradius RV“ (Foto vom 05.12.2026). DeckelLink zeigt `RV` in der Werkzeugzeile und in der Erklärung der Werte mit Namen. Beim Schreiben der Werkzeugtabelle bleibt ein `RV` der Steuerung unverändert erhalten. DeckelLink ändert den Wert nicht und hält ihn nicht für den Radius `R`. Wie die Steuerung `RV` in `%TT` schreibt, ist noch nicht geprüft (Prüfliste Nr. 57).
 
 ## [Rust 0.10.0-alpha.14] – 2026-12-05

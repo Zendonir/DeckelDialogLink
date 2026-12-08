@@ -55,16 +55,14 @@ pub enum ExternDialog {
     Rename {
         from: String,
         to: String,
-        typed: String,
     },
     Delete {
         name: String,
         typed: String,
     },
-    /// Write DeckelLink's tool table into `%TT` (typed `TT`).
+    /// Write DeckelLink's tool table into `%TT` (one click; backup and restore stay automatic).
     WriteTools {
         data: Vec<u8>,
-        typed: String,
     },
     /// Send several PC files (file, program number), each read back.
     SendMany {
@@ -448,7 +446,7 @@ impl DeckelApp {
             }
             ExternAction::AskCopy(from) => self.ext.dialog = Some(ExternDialog::Copy { from, to: String::new() }),
             ExternAction::AskRename(from) => {
-                self.ext.dialog = Some(ExternDialog::Rename { from, to: String::new(), typed: String::new() });
+                self.ext.dialog = Some(ExternDialog::Rename { from, to: String::new() });
             }
             ExternAction::AskDelete(name) => match check_name(&name, true) {
                 Ok(()) => self.ext.dialog = Some(ExternDialog::Delete { name, typed: String::new() }),
@@ -507,12 +505,9 @@ impl DeckelApp {
                 }
                 Ok(ExternJob::Copy { from: from.clone(), to: to.clone() })
             }
-            ExternDialog::Rename { from, to, typed } => {
+            ExternDialog::Rename { from, to } => {
                 let to = &typed_program(to);
                 check_name(to, true)?;
-                if typed.trim() != from.as_str() {
-                    return Err(format!("Zum Bestätigen die alte Nummer {from} eintippen."));
-                }
                 if self.ext.cnc.iter().any(|n| n == to) {
                     return Err(format!("%{to} gibt es in der Steuerung schon."));
                 }
@@ -524,12 +519,7 @@ impl DeckelApp {
                 }
                 Ok(ExternJob::Delete(name.clone()))
             }
-            ExternDialog::WriteTools { data, typed } => {
-                if typed.trim() != TOOL_TABLE {
-                    return Err("Zum Bestätigen TT eintippen.".into());
-                }
-                Ok(ExternJob::ReplaceTools { data: data.clone() })
-            }
+            ExternDialog::WriteTools { data } => Ok(ExternJob::ReplaceTools { data: data.clone() }),
         }
     }
 
@@ -858,7 +848,7 @@ impl DeckelApp {
     fn tools_ask_write(&mut self) {
         let cnc = self.ext.tools.as_ref().map(|(f, _)| f.clone());
         match deckellink_core::toolsync::merged_file(cnc.as_deref(), &self.lib.tools, &self.lib.template) {
-            Ok(data) => self.ext.dialog = Some(ExternDialog::WriteTools { data, typed: String::new() }),
+            Ok(data) => self.ext.dialog = Some(ExternDialog::WriteTools { data }),
             Err(err) => self.ext.status = Some((false, err.0)),
         }
     }

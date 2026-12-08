@@ -85,6 +85,8 @@ pub struct StandbyState {
     pub held: Option<HeldRequest>,
     /// Request to answer "not ready" when the readiness starts again.
     pub decline: Option<Vec<u8>>,
+    /// Since when a success message is shown (it closes by itself after [`OK_NOTICE`]).
+    pub ok_since: Option<Instant>,
 }
 
 /// Input request (`TDPP`) the CNC waits on while the operator decides.
@@ -95,6 +97,9 @@ pub struct HeldRequest {
     pub name: String,
     pub since: Instant,
 }
+
+/// How long a success message stays open (problems stay until closed).
+pub const OK_NOTICE: Duration = Duration::from_secs(6);
 
 impl HeldRequest {
     /// Seconds left to confirm.
@@ -132,8 +137,26 @@ impl DeckelApp {
     }
 
     /// Start, stop or poll the readiness; called once per frame.
+    /// Success messages (nothing running, no problem) close by themselves after a few seconds.
+    fn close_success_notice(&mut self) {
+        let success = self.standby.notice.as_ref().is_some_and(|n| n.kind == StatusKind::Ready && !n.running);
+        if !success {
+            self.standby.ok_since = None;
+            return;
+        }
+        match self.standby.ok_since {
+            None => self.standby.ok_since = Some(Instant::now()),
+            Some(since) if since.elapsed() >= OK_NOTICE => {
+                self.standby.notice = None;
+                self.standby.ok_since = None;
+            }
+            Some(_) => self.ctx.request_repaint_after(Duration::from_millis(500)),
+        }
+    }
+
     pub(crate) fn standby_update(&mut self) {
         self.poll_standby();
+        self.close_success_notice();
         if let Some(held) = &self.standby.held {
             if held.expired() {
                 self.dialog = None;
@@ -490,14 +513,8 @@ impl DeckelApp {
         let usable = self.program.as_ref().and_then(|p| p.payload.as_ref()).is_some_and(|payload| {
             deckellink_core::transfer::dnc_transfer::adapt_program_name(&ident, &payload.data).is_ok()
         });
-        // warnings are confirmed in the dialog itself (the CNC does not wait for the send page)
-        let gate = crate::logic::evaluate_send_gate(
-            self.program.as_ref(),
-            self.simulation(),
-            &self.target(),
-            self.busy(),
-            true,
-        );
+        let gate =
+            crate::logic::evaluate_send_gate(self.program.as_ref(), self.simulation(), &self.target(), self.busy());
         if !usable || !gate.allowed {
             self.decline_held(request, &name, "keine passende, sendefertige Datei geladen");
             return;
@@ -506,11 +523,8 @@ impl DeckelApp {
         self.page = Page::Transfer;
         self.standby.notice = None;
         self.standby.held = Some(HeldRequest { request, name, since: Instant::now() });
-        self.dialog = Some(crate::app::Dialog::ConfirmSend {
-            drip_feed: size >= DRIP_FEED_FROM_BYTES,
-            drip_ack: false,
-            suppress: false,
-        });
+        self.dialog =
+            Some(crate::app::Dialog::ConfirmSend { drip_feed: size >= DRIP_FEED_FROM_BYTES, suppress: false });
     }
 
     /// The operator did not confirm (or could not): answer "not ready" with the next readiness.
@@ -672,6 +686,24 @@ mod tests {
         // test CNC: the readiness never runs
         app.update();
         assert!(!app.standby.active());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn success_messages_close_by_themselves_problems_stay() {
+        let (mut app, root) = app("ok-notice");
+        let notice = |kind| Notice { kind, title: "x".into(), lines: Vec::new(), running: false, requested: None };
+        app.standby.notice = Some(notice(StatusKind::Ready));
+        app.close_success_notice();
+        assert!(app.standby.notice.is_some(), "stays open at first");
+        app.standby.ok_since = Instant::now().checked_sub(OK_NOTICE);
+        app.close_success_notice();
+        assert!(app.standby.notice.is_none());
+        app.standby.notice = Some(notice(StatusKind::Warning));
+        app.close_success_notice();
+        app.standby.ok_since = Instant::now().checked_sub(OK_NOTICE);
+        app.close_success_notice();
+        assert!(app.standby.notice.is_some(), "a problem stays until closed");
         let _ = std::fs::remove_dir_all(root);
     }
 

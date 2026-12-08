@@ -67,7 +67,7 @@ Im Nachladebetrieb arbeitet die Maschine, während Daten übertragen werden. Zus
 
 ## Maschinenparameter
 
-Schreiben ist mehrfach abgesichert (Details: [PARAMETERS.md](PARAMETERS.md)): Profilfreigabe (Standard aus), Freischaltung nur für die Sitzung, aktuelle Sicherung (≤ 60 min, gleiches Profil/Anschluss), Prüfung und Diff, getippte Bestätigung `PARAMETER SCHREIBEN`, anschließende Kontrolle durch erneutes Auslesen. Die Parametereingabe muss an der CNC durch eine berechtigte Person freigegeben werden – DeckelLink kann sie nicht freischalten.
+Rust-Version (Entscheidung des Benutzers vom 08.12.2026): Schreiben braucht eine vollständige Sicherung derselben Maschine (beliebig alt), eine fehlerfreie Datei mit gleichem Softwarestand und gleicher Maschinennummer, den Vergleich und **eine** Bestätigung im Fenster mit den Änderungen; Prüfsummen und EOT ergänzt DeckelLink auf einer Kopie. Danach Kontrolle durch erneutes Auslesen. Die Python-Version behält ihre bisherigen Sperren (Details: [PARAMETERS.md](PARAMETERS.md)). Die Parametereingabe muss an der CNC durch eine berechtigte Person freigegeben werden – DeckelLink kann sie nicht freischalten.
 
 ## Sicherheitshinweis (Wortlaut)
 

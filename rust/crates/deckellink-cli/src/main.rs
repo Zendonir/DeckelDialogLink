@@ -55,7 +55,7 @@ Verwendung:
   deckellink-cli param-diff <alt> <neu>            Parameterdateien vergleichen
   deckellink-cli param-read (--port ... | --sim) [--profile ...] [--archiv DIR]
                                                    Parameterausgabe der CNC sichern (DIR/parameters, nie überschrieben)
-  deckellink-cli param-write <datei> (--port ... | --sim) --freischalten [--profile ...] [--archiv DIR]
+  deckellink-cli param-write <datei> (--port ... | --sim) [--profile ...] [--archiv DIR]
                                                    Parameter schreiben: nur mit Profilfreigabe, Freischaltung,
                                                    frischer Sicherung, Vergleich, getippter Bestätigung
                                                    und anschließender Kontrolle durch erneutes Auslesen
@@ -443,7 +443,6 @@ struct Options {
     rfc2217: Option<String>,
     sim: bool,
     archive: Option<String>,
-    unlock: bool,
     drip: bool,
 }
 
@@ -458,7 +457,8 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
             "--rfc2217" => options.rfc2217 = Some(iter.next().ok_or("--rfc2217 ohne Wert")?.clone()),
             "--sim" => options.sim = true,
             "--archiv" => options.archive = Some(iter.next().ok_or("--archiv ohne Wert")?.clone()),
-            "--freischalten" => options.unlock = true,
+            // accepted for old scripts, no longer needed
+            "--freischalten" => {}
             "--drip" => options.drip = true,
             _ => options.positional.push(arg.clone()),
         }

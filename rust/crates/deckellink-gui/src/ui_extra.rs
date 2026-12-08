@@ -203,17 +203,10 @@ pub fn profile_editor(app: &mut DeckelApp, ui: &mut Ui) {
         egui::CollapsingHeader::new("Maschinenparameter").show(ui, |ui| {
             egui::Grid::new("editor-params").num_columns(2).show(ui, |ui| {
                 let q = &mut draft.parameters;
-                ui.label("");
-                ui.checkbox(
-                    &mut q.allow_write,
-                    RichText::new("Schreiben von Maschinenparametern erlauben").color(warn_color()),
-                );
-                ui.end_row();
                 num_u64(ui, "Inaktivität (ms):", &mut q.inactivity_timeout_ms, 3_600_000);
                 num_u64(ui, "Warten auf erstes Byte (ms):", &mut q.first_byte_timeout_ms, 86_400_000);
                 num_u64(ui, "Max. Größe (Bytes):", &mut q.max_bytes, 100_000_000);
                 text(ui, "Erkennungsmuster (Regex):", &mut q.identification_pattern);
-                num_u64(ui, "Max. Alter der Sicherung (min):", &mut q.max_backup_age_min, 1440);
             });
         });
         ui.horizontal(|ui| {

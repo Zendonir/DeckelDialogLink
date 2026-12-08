@@ -119,11 +119,13 @@ pub enum Action {
     ParamSelectFile(PathBuf),
     ParamOpenFileDialog,
     ParamCompare(PathBuf),
-    ParamRequestUnlock,
-    ParamConfirmUnlock,
-    ParamLock,
     ParamRequestWrite,
     ParamConfirmWrite,
+    /// Change one value of the shown parameters (line index): creates an edited copy.
+    ParamSetValue {
+        line: usize,
+        value: String,
+    },
     CloseDialog,
     SelectProfile(String),
     /// Profile for machine parameters ("" = same as the active profile).
@@ -182,14 +184,10 @@ pub enum Action {
 pub enum Dialog {
     ConfirmSend {
         drip_feed: bool,
-        drip_ack: bool,
         suppress: bool,
     },
-    ParamUnlock,
-    ParamWrite {
-        phrase: String,
-        ack: bool,
-    },
+    /// One confirmation with the comparison before parameters are written.
+    ParamWrite,
     DeleteProfile,
     MarkVerified,
     /// Message at the end of a run.
@@ -212,8 +210,10 @@ pub struct ReceiveSummary {
 
 #[derive(Debug, Default)]
 pub struct ParamState {
-    pub unlocked: bool,
+    /// Backup read in this session.
     pub backup: Option<ParameterBackupInfo>,
+    /// Complete saved backups (newest first), used when nothing was read in this session.
+    pub saved: Vec<ParameterBackupInfo>,
     pub candidate: Option<ParameterCandidate>,
     pub sets: Vec<StoredParameterSet>,
     pub diff: Option<(String, ParameterDiff)>,
@@ -225,6 +225,8 @@ pub struct ParamState {
     pub received_bytes: usize,
     /// Filter of the parameter list (number or part of the name).
     pub filter: String,
+    /// Value being edited in the parameter list: (line index, text).
+    pub edit: Option<(usize, String)>,
 }
 
 pub struct DeckelApp {
@@ -242,7 +244,6 @@ pub struct DeckelApp {
     pub message: Option<String>,
     // transfer page
     pub program: Option<LoadedProgram>,
-    pub ack_warnings: bool,
     pub append_end: bool,
     pub send_state: SendState,
     pub send_progress: Option<TransferProgress>,
@@ -349,7 +350,6 @@ impl DeckelApp {
             dialog: None,
             message: None,
             program: None,
-            ack_warnings: false,
             append_end: false,
             send_state: SendState::Idle,
             send_progress: None,
@@ -411,7 +411,7 @@ impl DeckelApp {
     }
 
     pub fn send_gate(&self) -> Gate {
-        evaluate_send_gate(self.program.as_ref(), self.simulation(), &self.target(), self.busy(), self.ack_warnings)
+        evaluate_send_gate(self.program.as_ref(), self.simulation(), &self.target(), self.busy())
     }
 
     pub fn receive_gate(&self) -> Gate {
@@ -427,18 +427,26 @@ impl DeckelApp {
     }
 
     pub fn parameter_gate(&self) -> ParameterWriteGate {
-        let profile = self.param_profile();
         evaluate_parameter_write_gate(&GateInput {
-            profile: &profile,
-            session_unlocked: self.param.unlocked,
             candidate: self.param.candidate.as_ref(),
-            backup: self.param.backup.as_ref(),
-            now: SystemClock::default().now(),
-            port_label: &self.port_label(),
+            backup: self.param_backup(),
             simulation: self.simulation(),
             port: &self.target(),
             busy: self.busy(),
         })
+    }
+
+    /// Backup the parameter file is compared with: the one read in this session, else the
+    /// newest complete saved one (of the same machine as the chosen file, if there is one).
+    pub fn param_backup(&self) -> Option<&ParameterBackupInfo> {
+        if let Some(backup) = &self.param.backup {
+            return Some(backup);
+        }
+        let machine = self.param.candidate.as_ref().and_then(|c| c.structure()).map(|s| s.machine_number());
+        let same_machine = |b: &&ParameterBackupInfo| {
+            machine.as_ref().is_none_or(|m| b.structure().is_some_and(|s| &s.machine_number() == m))
+        };
+        self.param.saved.iter().find(same_machine).or_else(|| self.param.saved.first())
     }
 
     pub fn push(&mut self, action: Action) {
@@ -580,30 +588,17 @@ impl DeckelApp {
                 }
             }
             Action::ParamCompare(path) => self.compare_parameter_set(&path),
-            Action::ParamRequestUnlock => self.dialog = Some(Dialog::ParamUnlock),
-            Action::ParamConfirmUnlock => {
-                self.dialog = None;
-                self.param.unlocked = true;
-                self.log.warn("Schreiben von Maschinenparametern für diese Sitzung FREIGESCHALTET");
-            }
-            Action::ParamLock => {
-                self.param.unlocked = false;
-                self.log.info("Schreiben von Maschinenparametern gesperrt");
-            }
+            Action::ParamSetValue { line, value } => self.set_parameter_value(line, &value),
             Action::ParamRequestWrite => {
                 let gate = self.parameter_gate();
                 if gate.allowed {
-                    self.dialog = Some(Dialog::ParamWrite { phrase: String::new(), ack: false });
+                    self.dialog = Some(Dialog::ParamWrite);
                 } else {
-                    self.message = Some(format!("Parameter schreiben gesperrt: {}", gate.reason_text()));
+                    self.message = Some(format!("Parameter schreiben nicht möglich: {}", gate.reason_text()));
                 }
             }
             Action::ParamConfirmWrite => {
-                let confirmed = matches!(
-                    &self.dialog,
-                    Some(Dialog::ParamWrite { phrase, ack: true })
-                        if phrase.trim() == deckellink_core::parameters::WRITE_CONFIRMATION_PHRASE
-                );
+                let confirmed = matches!(&self.dialog, Some(Dialog::ParamWrite));
                 self.dialog = None;
                 if confirmed {
                     self.start_parameter_write();
@@ -693,7 +688,6 @@ impl DeckelApp {
         self.send_progress = None;
         match std::fs::read(path) {
             Ok(original) => {
-                self.ack_warnings = false;
                 self.append_end = false;
                 let program = LoadedProgram::new(path.to_path_buf(), original, &self.profile, false);
                 self.log.info(format!(
@@ -739,7 +733,7 @@ impl DeckelApp {
             self.message = Some("Nachladebetrieb erfordert ein Profil mit LSV2-Protokoll.".into());
             return;
         }
-        self.dialog = Some(Dialog::ConfirmSend { drip_feed, drip_ack: false, suppress: false });
+        self.dialog = Some(Dialog::ConfirmSend { drip_feed, suppress: false });
     }
 
     /// Start the confirmed transfer; `answering` = request of the CNC already waiting (held by
@@ -1092,6 +1086,23 @@ impl DeckelApp {
 
     pub fn refresh_parameter_sets(&mut self) {
         self.param.sets = ParameterArchive::new(&self.paths.root).list_sets();
+        self.param.saved = self
+            .param
+            .sets
+            .iter()
+            .filter(|set| set.complete())
+            .filter_map(|set| {
+                let data = std::fs::read(&set.path).ok()?;
+                Some(ParameterBackupInfo {
+                    path_name: file_name(&set.path),
+                    data,
+                    read_at: set.read_at().unwrap_or_else(|| SystemClock::default().now()),
+                    profile_id: set.metadata.get("profile_id").and_then(|v| v.as_str()).unwrap_or_default().into(),
+                    port: String::new(),
+                    complete: true,
+                })
+            })
+            .collect();
     }
 
     fn start_parameter_read(&mut self) {
@@ -1218,17 +1229,61 @@ impl DeckelApp {
         }
     }
 
+    /// Change one value of the chosen file (else of the backup): the result is saved as a new
+    /// file under `parameters/bearbeitet` (nothing is overwritten) and becomes the file to write.
+    fn set_parameter_value(&mut self, line: usize, value: &str) {
+        let source = match (&self.param.candidate, self.param_backup()) {
+            (Some(candidate), _) => Some((candidate.name.clone(), candidate.data.clone())),
+            (None, Some(backup)) => Some((backup.path_name.clone(), backup.data.clone())),
+            (None, None) => None,
+        };
+        let Some((name, data)) = source else { return };
+        let old = deckellink_core::parameters::fileformat::decode_ascii(&data)
+            .lines()
+            .nth(line)
+            .unwrap_or_default()
+            .trim_end()
+            .to_string();
+        let edited = match deckellink_core::parameters::set_parameter_value(&data, line, value) {
+            Ok(edited) => edited,
+            Err(err) => {
+                self.message = Some(format!("Wert nicht geändert: {err}"));
+                return;
+            }
+        };
+        let directory = self.paths.root.join("parameters").join("bearbeitet");
+        let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        // "X_geaendert_2.par" edited again stays "X_geaendert…", numbered by unique_path
+        let base = stem.find("_geaendert").map_or(stem.as_str(), |at| stem.get(..at).unwrap_or_default());
+        let stem = format!("{base}_geaendert");
+        let saved = deckellink_core::storage::unique_path(&directory, &stem, ".par")
+            .and_then(|path| deckellink_core::storage::write_new_file(&path, &edited).map(|()| path));
+        match saved {
+            Ok(path) => {
+                let new = deckellink_core::parameters::fileformat::decode_ascii(&edited)
+                    .lines()
+                    .nth(line)
+                    .unwrap_or_default()
+                    .trim_end()
+                    .to_string();
+                self.log.info(format!("Parameter geändert: {old} → {new} (Datei {})", file_name(&path)));
+                self.select_parameter_file(&path);
+            }
+            Err(err) => self.message = Some(format!("Geänderte Parameterdatei nicht gespeichert: {err}")),
+        }
+    }
+
     fn show_candidate_diff(&mut self) {
-        let (Some(candidate), Some(backup)) = (&self.param.candidate, &self.param.backup) else {
+        let (Some(candidate), Some(backup)) = (&self.param.candidate, self.param_backup()) else {
             return;
         };
         let diff = diff_parameters(&backup.data, &candidate.data, &backup.path_name, &candidate.name);
-        self.param.diff = Some((format!("Sicherung <-> {}", candidate.name), diff));
+        self.param.diff = Some((format!("{} <-> {}", backup.path_name, candidate.name), diff));
     }
 
     fn compare_parameter_set(&mut self, path: &Path) {
-        let Some(backup) = &self.param.backup else {
-            self.message = Some("Vergleich nicht möglich - noch keine aktuelle Sicherung ausgelesen".into());
+        let Some(backup) = self.param_backup().cloned() else {
+            self.message = Some("Vergleich nicht möglich - noch keine Sicherung ausgelesen".into());
             return;
         };
         match std::fs::read(path) {
@@ -1243,7 +1298,7 @@ impl DeckelApp {
 
     fn start_parameter_write(&mut self) {
         let gate = self.parameter_gate();
-        let (Some(candidate), Some(backup), Some(diff)) = (&self.param.candidate, &self.param.backup, &gate.diff)
+        let (Some(candidate), Some(backup), Some(diff)) = (&self.param.candidate, self.param_backup(), &gate.diff)
         else {
             self.message = Some(format!("Parameter schreiben gesperrt: {}", gate.reason_text()));
             return;
@@ -1254,7 +1309,7 @@ impl DeckelApp {
             return;
         }
         self.log.warn(format!(
-            "PARAMETER SCHREIBEN bestätigt: Datei {} SHA-256 {} Sicherung {} Änderungen {} Modus {} Port {} Profil {}",
+            "Parameter schreiben bestätigt: Datei {} SHA-256 {} Sicherung {} Änderungen {} Modus {} Port {} Profil {}",
             candidate.name,
             candidate.analysis.sha256,
             backup.path_name,

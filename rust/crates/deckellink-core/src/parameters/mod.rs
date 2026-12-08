@@ -11,9 +11,13 @@
 //! specification. Parameter data is transferred with minimal changes (only NUL
 //! removal and line-ending normalisation).
 //!
-//! The write blocks (profile `parameters.allow_write` off by default, unlock per
-//! session only, current backup, diff, typed confirmation, verification by reading
-//! again) are identical to the Python version and must not be weakened.
+//! Writing (decision of the user, 2026-12-08: "one window"): a complete backup of the same
+//! machine must exist (read in this session or saved earlier, any age); the file is compared
+//! with it and written after one confirmation showing the comparison. Checksums and the EOT
+//! end mark are completed on a copy (formula confirmed with the user's 7.07 machine file,
+//! 23/23 groups; the firmware ends the parameter input at EOT, emulator analysis). Reading
+//! again afterwards checks the result. The profile switch `parameters.allow_write`, the
+//! unlock per session and the typed phrase of the Python version are no longer used here.
 
 pub mod archive;
 pub mod difflib;
@@ -34,16 +38,11 @@ use crate::profile::compile_pattern;
 use crate::storage::sha256_hex;
 use fileformat::{compatibility_problems, decode_ascii, parse_parameter_file, ParameterFileInfo};
 
-/// Text that must be typed before parameters are written.
-pub const WRITE_CONFIRMATION_PHRASE: &str = "PARAMETER SCHREIBEN";
 pub const MAX_DIFF_LINES: usize = 400;
 
-/// Safety notice shown before the write function is unlocked (same text as Python).
-pub const PARAMETER_WRITE_NOTICE: &str = "MASCHINENPARAMETER: Falsche Parameter können Kollisionen, Schäden an \
-Maschine und Werkstück sowie Gefahren für Personen verursachen. DeckelLink prüft Parameter nicht inhaltlich - das \
-Parameterformat der DIALOG 11 ist nicht verifiziert. Schreiben Sie nur Parameter, deren Bedeutung Sie kennen, nach \
-den Vorgaben des Maschinenherstellers und mit Freigabe der verantwortlichen Person. Lesen Sie die Parameter nach dem \
-Schreiben erneut aus und vergleichen Sie sie, bevor die Maschine verfährt.";
+/// Short notice in the write confirmation.
+pub const PARAMETER_WRITE_NOTICE: &str = "Falsche Parameter können Maschine, Werkstück und Personen gefährden. \
+Nach dem Schreiben die Parameter erneut auslesen – DeckelLink vergleicht dann automatisch.";
 
 /// Clearly artificial parameter list for the simulator (same bytes as the Python version).
 ///
@@ -259,11 +258,15 @@ impl ParameterBackupInfo {
     }
 }
 
-/// A parameter file selected for writing.
+/// A parameter file selected for writing. `data` is the copy that is written: checksums and
+/// EOT completed (the original file stays unchanged); `notes` says what was completed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParameterCandidate {
     pub name: String,
     pub data: Vec<u8>,
+    pub notes: Vec<String>,
+    /// Checksums (not `0000`) that did not match the content: file edited or damaged.
+    pub mismatched: usize,
     pub analysis: AnalysisResult,
     pub payload: Option<TransformResult>,
     pub transform_error: Option<String>,
@@ -272,6 +275,7 @@ pub struct ParameterCandidate {
 impl ParameterCandidate {
     /// Analyse `data` and prepare the transfer bytes (only if the analysis has no errors).
     pub fn new(name: impl Into<String>, data: Vec<u8>, profile: &Profile) -> Self {
+        let (data, notes, mismatched) = complete_parameter_file(&data);
         let analysis = analyze_parameters(&data, profile);
         let (payload, transform_error) = if analysis.has_errors() {
             (None, None)
@@ -281,7 +285,7 @@ impl ParameterCandidate {
                 Err(err) => (None, Some(err.to_string())),
             }
         };
-        Self { name: name.into(), data, analysis, payload, transform_error }
+        Self { name: name.into(), data, notes, mismatched, analysis, payload, transform_error }
     }
 
     pub fn structure(&self) -> Option<ParameterFileInfo> {
@@ -302,15 +306,59 @@ impl ParameterWriteGate {
     }
 }
 
+/// Copy of a parameter file as it is written: missing or wrong group checksums computed like
+/// the control does, EOT appended if missing. Returns (data, notes, mismatched checksums).
+pub fn complete_parameter_file(data: &[u8]) -> (Vec<u8>, Vec<String>, usize) {
+    let done = crate::nc::d11::complete_checksums(data);
+    let mut out = done.data;
+    let mut notes = done.notes;
+    if parse_parameter_file(&out).is_some() && !out.contains(&0x04) {
+        out.push(0x04);
+        notes.push("Übertragungsende EOT ergänzt (die Steuerung beendet die Parametereingabe damit)".into());
+    }
+    (out, notes, done.mismatched)
+}
+
+/// Copy of `data` with the value of the parameter line `line_index` (0-based, as in
+/// `decode_ascii(data).lines()`) replaced by `value`. Line ending and all other bytes stay;
+/// checksums are corrected later by [`ParameterCandidate::new`].
+pub fn set_parameter_value(data: &[u8], line_index: usize, value: &str) -> Result<Vec<u8>, String> {
+    let value = value.trim();
+    if value.chars().any(|c| c.is_control() || !c.is_ascii()) {
+        return Err("Wert darf nur ASCII-Zeichen ohne Steuerzeichen enthalten".into());
+    }
+    if value.len() > 40 {
+        return Err("Wert ist zu lang (max. 40 Zeichen)".into());
+    }
+    let mut out = Vec::with_capacity(data.len() + value.len());
+    let mut found = None;
+    for (index, line) in data.split_inclusive(|b| *b == b'\n').enumerate() {
+        if index != line_index {
+            out.extend_from_slice(line);
+            continue;
+        }
+        let body_len = line.iter().rposition(|b| !matches!(b, b'\r' | b'\n')).map_or(0, |p| p + 1);
+        let (body, ending) = line.split_at(body_len);
+        let text = String::from_utf8_lossy(body);
+        let number =
+            names::line_number(&text).ok_or_else(|| format!("Zeile {} ist keine Parameterzeile", index + 1))?;
+        out.extend_from_slice(format!("M{number}").as_bytes());
+        if !value.is_empty() {
+            out.push(b' ');
+            out.extend_from_slice(value.as_bytes());
+        }
+        out.extend_from_slice(ending);
+        found = Some(number.to_string());
+    }
+    found.map(|_| out).ok_or_else(|| format!("Zeile {} nicht gefunden", line_index + 1))
+}
+
 /// Inputs of [`evaluate_parameter_write_gate`].
 #[derive(Debug, Clone, Copy)]
 pub struct GateInput<'a> {
-    pub profile: &'a Profile,
-    pub session_unlocked: bool,
     pub candidate: Option<&'a ParameterCandidate>,
+    /// Backup of the machine: read in this session or the newest complete saved one.
     pub backup: Option<&'a ParameterBackupInfo>,
-    pub now: DateTime<FixedOffset>,
-    pub port_label: &'a str,
     pub simulation: bool,
     pub port: &'a str,
     pub busy: bool,
@@ -318,29 +366,14 @@ pub struct GateInput<'a> {
 
 /// All conditions that must hold before a parameter write may even be offered.
 pub fn evaluate_parameter_write_gate(input: &GateInput<'_>) -> ParameterWriteGate {
-    let profile = input.profile;
     let mut reasons: Vec<String> = Vec::new();
     let mut diff = None;
-    if !profile.parameters.allow_write {
-        reasons.push("Profil erlaubt kein Schreiben von Maschinenparametern".into());
-    }
-    if !input.session_unlocked {
-        reasons.push("Schreibfunktion für diese Sitzung nicht freigeschaltet".into());
-    }
-    let max_age = profile.parameters.max_backup_age_min;
     match input.backup {
-        None => reasons.push(format!("Keine aktuelle Sicherung - Parameter zuerst auslesen (max. {max_age} min alt)")),
-        Some(backup) => {
-            let age_s = (input.now - backup.read_at).num_microseconds().map_or(f64::INFINITY, |us| us as f64 / 1e6);
-            let age_min = age_s / 60.0;
-            if backup.profile_id != profile.id || backup.port != input.port_label {
-                reasons.push("Sicherung stammt von anderem Profil oder Anschluss - Parameter erneut auslesen".into());
-            } else if age_min > max_age as f64 {
-                reasons.push(format!("Sicherung ist {age_min:.0} min alt (max. {max_age} min) - erneut auslesen"));
-            } else if !backup.complete {
-                reasons.push("Letzte Sicherung ist unvollständig - erneut auslesen".into());
-            }
+        None => reasons.push("Keine Sicherung dieser Maschine - Parameter einmal auslesen".into()),
+        Some(backup) if !backup.complete => {
+            reasons.push("Letzte Sicherung ist unvollständig - erneut auslesen".into());
         }
+        Some(_) => {}
     }
     match input.candidate {
         None => reasons.push("Keine Parameterdatei zum Schreiben gewählt".into()),
@@ -391,10 +424,8 @@ mod tests {
     pub(crate) const BACKUP: &[u8] =
         b"%MPG00 (KOPF)\r\nM65001 V1\r\nM65034 42\r\n?\r\n1111\r\n%MPG01 (A)\r\nM01001 5\r\n?\r\n2222\r\n\x04";
 
-    fn profile(allow: bool) -> Profile {
-        let mut p = builtin_profiles().0.into_iter().next().unwrap();
-        p.parameters.allow_write = allow;
-        p
+    fn profile() -> Profile {
+        builtin_profiles().0.into_iter().next().unwrap()
     }
 
     fn now() -> DateTime<FixedOffset> {
@@ -412,49 +443,74 @@ mod tests {
         }
     }
 
-    fn gate(
-        p: &Profile,
-        unlocked: bool,
-        c: Option<&ParameterCandidate>,
-        b: Option<&ParameterBackupInfo>,
-    ) -> ParameterWriteGate {
+    fn gate(c: Option<&ParameterCandidate>, b: Option<&ParameterBackupInfo>) -> ParameterWriteGate {
         evaluate_parameter_write_gate(&GateInput {
-            profile: p,
-            session_unlocked: unlocked,
             candidate: c,
             backup: b,
-            now: now(),
-            port_label: "COM3",
             simulation: false,
             port: "COM3",
             busy: false,
         })
     }
 
-    #[test]
-    fn write_gate_requires_everything() {
-        let locked = profile(false);
-        let g = gate(&locked, false, None, None);
-        assert!(!g.allowed);
-        assert_eq!(g.reasons.len(), 4);
+    /// The backup with correct checksums (as the control writes them).
+    fn real_backup(p: &Profile) -> ParameterBackupInfo {
+        let mut b = backup(p, 5);
+        b.data = complete_parameter_file(BACKUP).0;
+        b
+    }
 
-        let p = profile(true);
-        let good = String::from_utf8_lossy(BACKUP).replace("M01001 5", "M01001 6").replace("2222", "2223");
-        let candidate = ParameterCandidate::new("NEU.par", good.into_bytes(), &p);
-        let b = backup(&p, 5);
-        let g = gate(&p, true, Some(&candidate), Some(&b));
+    #[test]
+    fn write_gate_needs_a_backup_and_a_change_only() {
+        let p = profile();
+        let g = gate(None, None);
+        assert!(!g.allowed);
+        assert_eq!(g.reasons.len(), 2, "{:?}", g.reasons);
+
+        // a value changed by hand, checksum left as it was: DeckelLink corrects it on the copy
+        let b = real_backup(&p);
+        let edited = String::from_utf8_lossy(&b.data).replace("M01001 5", "M01001 6");
+        let candidate = ParameterCandidate::new("NEU.par", edited.into_bytes(), &p);
+        assert_eq!(candidate.mismatched, 1);
+        assert!(candidate.notes.iter().any(|n| n.starts_with("%MPG01: Prüfsumme")), "{:?}", candidate.notes);
+        let g = gate(Some(&candidate), Some(&b));
         assert!(g.allowed, "{:?}", g.reasons);
         assert_eq!(g.diff.as_ref().unwrap().summary(), "2 geänderte, 0 hinzugefügte, 0 entfernte Zeile(n)");
 
-        // still blocked without session unlock, with an old backup, or with an unchanged checksum
-        assert!(!gate(&p, false, Some(&candidate), Some(&b)).allowed);
-        let old = backup(&p, 61);
-        assert!(gate(&p, true, Some(&candidate), Some(&old)).reasons[0].contains("61 min alt"));
-        let same_checksum = String::from_utf8_lossy(BACKUP).replace("M01001 5", "M01001 6");
-        let c2 = ParameterCandidate::new("X.par", same_checksum.into_bytes(), &p);
-        assert!(gate(&p, true, Some(&c2), Some(&b)).reasons[0].contains("Prüfsumme aber nicht"));
-        let c3 = ParameterCandidate::new("Y.par", BACKUP.to_vec(), &p);
-        assert!(gate(&p, true, Some(&c3), Some(&b)).reasons[0].contains("identisch"));
+        // a backup of any age is enough; an incomplete one or an identical file is not
+        let old = ParameterBackupInfo { read_at: now() - Duration::days(400), ..b.clone() };
+        assert!(gate(Some(&candidate), Some(&old)).allowed);
+        let incomplete = ParameterBackupInfo { complete: false, ..b.clone() };
+        assert!(gate(Some(&candidate), Some(&incomplete)).reasons[0].contains("unvollständig"));
+        let same = ParameterCandidate::new("Y.par", b.data.clone(), &p);
+        assert!(same.notes.is_empty(), "{:?}", same.notes);
+        assert!(gate(Some(&same), Some(&b)).reasons[0].contains("identisch"));
+        // another machine is refused
+        let other = String::from_utf8_lossy(&b.data).replace("M65034 42", "M65034 43").replace("M01001 5", "M01001 6");
+        let c4 = ParameterCandidate::new("Z.par", other.into_bytes(), &p);
+        assert!(gate(Some(&c4), Some(&b)).reasons.iter().any(|r| r.contains("Maschinennummer")));
+    }
+
+    #[test]
+    fn a_value_is_set_on_a_copy() {
+        let edited = set_parameter_value(BACKUP, 6, " 7 ").unwrap();
+        assert_eq!(String::from_utf8_lossy(&edited), String::from_utf8_lossy(BACKUP).replace("M01001 5", "M01001 7"));
+        assert!(set_parameter_value(BACKUP, 0, "1").unwrap_err().contains("keine Parameterzeile"));
+        assert!(set_parameter_value(BACKUP, 6, "1\r\nM99999 1").is_err());
+        assert!(set_parameter_value(BACKUP, 99, "1").is_err());
+        // empty value: the line keeps only the number (as the control writes empty text values)
+        assert!(String::from_utf8_lossy(&set_parameter_value(BACKUP, 2, "").unwrap()).contains("\r\nM65034\r\n"));
+    }
+
+    #[test]
+    fn eot_is_appended_once() {
+        let without = BACKUP.strip_suffix(b"\x04").unwrap();
+        let (data, notes, _) = complete_parameter_file(without);
+        assert_eq!(data.last(), Some(&0x04));
+        assert!(notes.iter().any(|n| n.contains("EOT")));
+        let (again, notes, _) = complete_parameter_file(&data);
+        assert_eq!(again, data);
+        assert!(notes.is_empty(), "{notes:?}");
     }
 
     #[test]
@@ -477,7 +533,7 @@ mod tests {
 
     #[test]
     fn analysis_and_payload() {
-        let mut p = profile(false);
+        let mut p = profile();
         p.parameters.identification_pattern = "^%MPG".into();
         let a = analyze_parameters(BACKUP, &p);
         assert!(!a.has_errors(), "{:?}", a.findings);

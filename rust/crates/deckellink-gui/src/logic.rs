@@ -97,12 +97,15 @@ pub struct LoadedProgram {
     pub analysis: AnalysisResult,
     pub payload: Option<TransformResult>,
     pub transform_error: Option<String>,
+    /// Hints from the firmware analysis (never blocking).
+    pub firmware_hints: Vec<String>,
 }
 
 impl LoadedProgram {
     pub fn new(path: PathBuf, original: Vec<u8>, profile: &Profile, append_end_confirmed: bool) -> Self {
         let analysis = analyze(&original, &profile.transfer, Some(&profile.serial));
-        let mut program = Self { path, original, analysis, payload: None, transform_error: None };
+        let firmware_hints = deckellink_core::nc::firmware_hints::firmware_hints(&original);
+        let mut program = Self { path, original, analysis, payload: None, transform_error: None, firmware_hints };
         program.retransform(profile, append_end_confirmed);
         program
     }
@@ -145,13 +148,7 @@ impl Gate {
 const NO_TARGET: &str = "Kein COM-Port gewählt (unter 8 Einstellungen festlegen)";
 pub(crate) const BUSY: &str = "Ein anderer Vorgang läuft";
 
-pub fn evaluate_send_gate(
-    program: Option<&LoadedProgram>,
-    simulation: bool,
-    target: &str,
-    busy: bool,
-    warnings_acknowledged: bool,
-) -> Gate {
+pub fn evaluate_send_gate(program: Option<&LoadedProgram>, simulation: bool, target: &str, busy: bool) -> Gate {
     let mut reasons = Vec::new();
     match program {
         None => reasons.push("Keine Datei geladen".into()),
@@ -161,9 +158,6 @@ pub fn evaluate_send_gate(
             }
             if program.payload.is_none() {
                 reasons.push("Transferdaten konnten nicht erzeugt werden".into());
-            }
-            if program.analysis.has_warnings() && !warnings_acknowledged {
-                reasons.push("Warnungen noch nicht bestätigt".into());
             }
         }
     }
@@ -305,17 +299,17 @@ mod tests {
     fn send_gate() {
         let p = profile();
         let ok = LoadedProgram::new("a.nc".into(), b"N10 G0\r\nM30\r\n".to_vec(), &p, false);
-        assert!(evaluate_send_gate(Some(&ok), true, "", false, false).allowed);
-        let gate = evaluate_send_gate(Some(&ok), false, "", true, false);
+        assert!(evaluate_send_gate(Some(&ok), true, "", false).allowed);
+        let gate = evaluate_send_gate(Some(&ok), false, "", true);
         assert_eq!(gate.reasons.len(), 2);
-        assert!(!evaluate_send_gate(None, true, "", false, true).allowed);
+        assert!(!evaluate_send_gate(None, true, "", false).allowed);
         let bad = LoadedProgram::new("b.nc".into(), b"N10 \x1b\r\nM30\r\n".to_vec(), &p, false);
-        let gate = evaluate_send_gate(Some(&bad), true, "", false, true);
+        let gate = evaluate_send_gate(Some(&bad), true, "", false);
         assert!(gate.reasons.contains(&"Prüfung enthält Fehler".to_string()));
         let warn = LoadedProgram::new("c.nc".into(), b"N10 G0\r\n".to_vec(), &p, false);
         assert!(warn.analysis.has_warnings());
-        assert!(!evaluate_send_gate(Some(&warn), true, "", false, false).allowed);
-        assert!(evaluate_send_gate(Some(&warn), true, "", false, true).allowed);
+        // warnings are shown in the confirmation, they do not block
+        assert!(evaluate_send_gate(Some(&warn), true, "", false).allowed);
         assert!(!evaluate_receive_gate(false, "", false).allowed);
         assert!(evaluate_receive_gate(false, "COM3", false).allowed);
     }

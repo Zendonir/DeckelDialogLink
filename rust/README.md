@@ -66,10 +66,10 @@ rust/
 Die Kopfleiste zeigt die eingestellte Schnittstelle grün, oder orange „KEINE SCHNITTSTELLE“, solange keine gewählt ist – dann ist jede Übertragung gesperrt.
 
 **Sicherheitsregeln (unverändert):**
-- Gesendet wird erst nach einem Bestätigungsdialog unmittelbar vor der Übertragung (Datei, Profil, Schnittstelle, Aufbereitung, Sicherheitshinweis).
-- Der Nachladebetrieb ist nur mit einem LSV2-Profil möglich und verlangt zusätzlich die Bestätigung „Maschine bei Störungen an der CNC anhalten“; DeckelLink startet nie die Bearbeitung.
+- Gesendet wird erst nach einem Bestätigungsfenster unmittelbar vor der Übertragung (Datei, Profil, Schnittstelle, Aufbereitung, Warnungen). Ein Klick genügt; Warnungen werden dort angezeigt, aber nicht mehr extra abgehakt.
+- Der Nachladebetrieb ist nur mit einem LSV2-Profil möglich; DeckelLink startet nie die Bearbeitung.
 - Alle Port-Zugriffe laufen in einem Hintergrund-Thread; „Abbrechen“ wirkt sofort.
-- Maschinenparameter: alle Schreibsperren; die Freischaltung gilt nur für die laufende Sitzung.
+- Maschinenparameter: ein Fenster mit dem Vergleich zur Sicherung derselben Maschine, ein Klick; Prüfsummen und EOT ergänzt DeckelLink; danach Kontrolle durch erneutes Auslesen.
 - Originaldateien werden nie verändert, nichts wird still überschrieben.
 
 Bedienung: Softkeys F1–F8 (auch über die Tasten F1–F8), Esc bricht ab, Strg+1…8 wählt eine Seite, Strg+O öffnet eine Datei, Strg+Plus/Minus/0 ändern die Schriftgröße. Eine Datei auf das Fenster ziehen lädt sie (gesendet wird nichts).
@@ -101,20 +101,20 @@ deckellink-cli receive NEU.nc --sim --profile dialog11_lsv2_7e1
 deckellink-cli param-check PARAM.par
 deckellink-cli param-diff ALT.par NEU.par
 deckellink-cli param-read --port COM3 --archiv D:\DeckelLink
-deckellink-cli param-write NEU.par --port COM3 --freischalten --archiv D:\DeckelLink
+deckellink-cli param-write NEU.par --port COM3 --archiv D:\DeckelLink
 ```
 
 Mit einem LSV2-Profil wird an einer realen Schnittstelle nach dem DNC-Protokoll (DNC lokal, Steuerungshandbuch 3) übertragen: DeckelLink wartet auf die Anforderung der CNC (`TDPP` beim Einlesen/Nachladen, `RDPP` beim Auslesen). `--drip` startet den Nachladebetrieb. Er ist nur mit LSV2-Profil möglich, und die CNC bestimmt das Tempo: Das nächste Telegramm geht erst nach ihrer Quittung hinaus. DeckelLink startet die Bearbeitung nie. Die LSV2-Einzelheiten bleiben unverifiziert, bis sie an der FP2A geprüft sind (siehe `docs/VERIFICATION_CHECKLIST.md`).
 
-**Maschinenparameter** werden nur als Datei übertragen. Zum Auslesen startet man die Ausgabe an der CNC. Geschrieben wird nur in eine Parametereingabe, die an der CNC freigegeben ist. Fernbefehle gibt es nicht. `param-write` prüft dieselben Sperren wie die Python-Version, in dieser Reihenfolge:
+**Maschinenparameter** werden nur als Datei übertragen. Zum Auslesen startet man die Ausgabe an der CNC. Geschrieben wird nur in eine Parametereingabe, die an der CNC freigegeben ist. Fernbefehle gibt es nicht. `param-write` läuft so ab:
 
-1. Das Profil erlaubt das Schreiben (`parameters.allow_write`, standardmäßig aus).
-2. Die Schreibfunktion ist für diesen Aufruf freigeschaltet: Option `--freischalten`, Sicherheitshinweis und Eingabe von `ja`.
-3. Im selben Aufruf wird eine frische Sicherung ausgelesen und ins Archiv gelegt.
-4. Die Datei ist fehlerfrei.
-5. Der Vergleich mit der Sicherung wird angezeigt. Geschrieben wird nur, wenn Dateiformat, Softwarestand und Maschinennummer passen und sich bei jeder geänderten Gruppe auch die Prüfsummenzeile geändert hat.
-6. Unmittelbar vor dem Senden muss `PARAMETER SCHREIBEN` eingetippt werden.
-7. Danach werden die Parameter zur Kontrolle erneut ausgelesen und mit der geschriebenen Datei verglichen.
+1. Prüfsummen und EOT werden auf einer Kopie ergänzt (die Datei selbst bleibt unverändert).
+2. Im selben Aufruf wird eine Sicherung ausgelesen und ins Archiv gelegt.
+3. Die Datei ist fehlerfrei; Dateiformat, Softwarestand und Maschinennummer passen zur Sicherung.
+4. Der Vergleich mit der Sicherung wird angezeigt; vor dem Senden einmal `j` eingeben.
+5. Danach werden die Parameter zur Kontrolle erneut ausgelesen und mit der geschriebenen Datei verglichen.
+
+Die Option `--freischalten` wird für alte Aufrufe noch angenommen, ist aber nicht mehr nötig.
 
 Das Parameterformat bleibt unverifiziert.
 

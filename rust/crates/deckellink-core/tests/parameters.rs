@@ -20,9 +20,7 @@ use deckellink_core::transport::simulated::{SimulatedTransport, SimulationConfig
 use deckellink_core::transport::Transport;
 
 fn profile(id: &str) -> Profile {
-    let mut p = builtin_profiles().0.into_iter().find(|p| p.id == id).unwrap();
-    p.parameters.allow_write = true;
-    p
+    builtin_profiles().0.into_iter().find(|p| p.id == id).unwrap()
 }
 
 fn plain_cnc(p: &Profile, clock: &FakeClock, program: Vec<u8>) -> SimulatedTransport {
@@ -66,22 +64,13 @@ fn plain_read_store_gate_write() {
         complete: true,
     };
     let candidate = ParameterCandidate::new("NEU.par", edited_sample(), &p);
-    let input = GateInput {
-        profile: &p,
-        session_unlocked: true,
-        candidate: Some(&candidate),
-        backup: Some(&backup),
-        now: clock.now(),
-        port_label: &backup.port,
-        simulation: true,
-        port: "",
-        busy: false,
-    };
+    let input =
+        GateInput { candidate: Some(&candidate), backup: Some(&backup), simulation: true, port: "", busy: false };
     let gate = evaluate_parameter_write_gate(&input);
     assert!(gate.allowed, "{:?}", gate.reasons);
-    // the same gate without session unlock or with another port stays closed
-    assert!(!evaluate_parameter_write_gate(&GateInput { session_unlocked: false, ..input }).allowed);
-    assert!(!evaluate_parameter_write_gate(&GateInput { port_label: "COM9", ..input }).allowed);
+    // without a backup or while another job runs the gate stays closed
+    assert!(!evaluate_parameter_write_gate(&GateInput { backup: None, ..input }).allowed);
+    assert!(!evaluate_parameter_write_gate(&GateInput { busy: true, ..input }).allowed);
 
     // write: exact bytes arrive, nothing added (no M30, no program start)
     let mut target = plain_cnc(&p, &clock, Vec::new());
@@ -120,30 +109,27 @@ fn lsv2_read_and_write() {
 }
 
 #[test]
-fn locked_profile_blocks_even_with_everything_else() {
-    let mut p = profile("dialog11_7n1_rtscts");
-    p.parameters.allow_write = false;
+fn saved_backup_of_any_age_and_profile_is_enough() {
+    let p = profile("dialog11_7n1_rtscts");
     let clock = FakeClock::default();
     let backup = ParameterBackupInfo {
-        path_name: "PARAM.par".into(),
+        path_name: "PARAM_2025.par".into(),
         data: sample_parameters(),
-        read_at: clock.now(),
-        profile_id: p.id.clone(),
-        port: "SIM".into(),
+        read_at: clock.now() - chrono::Duration::days(300),
+        profile_id: "anderes_profil".into(),
+        port: String::new(),
         complete: true,
     };
-    let candidate = ParameterCandidate::new("NEU.par", edited_sample(), &p);
+    // a value edited without touching the checksum: corrected on the copy
+    let edited = String::from_utf8(sample_parameters()).unwrap().replace("M01001 37", "M01001 38");
+    let candidate = ParameterCandidate::new("NEU.par", edited.into_bytes(), &p);
+    assert_eq!(candidate.data, edited_sample());
     let gate = evaluate_parameter_write_gate(&GateInput {
-        profile: &p,
-        session_unlocked: true,
         candidate: Some(&candidate),
         backup: Some(&backup),
-        now: clock.now(),
-        port_label: "SIM",
         simulation: true,
         port: "",
         busy: false,
     });
-    assert!(!gate.allowed);
-    assert_eq!(gate.reasons, vec!["Profil erlaubt kein Schreiben von Maschinenparametern".to_string()]);
+    assert!(gate.allowed, "{:?}", gate.reasons);
 }

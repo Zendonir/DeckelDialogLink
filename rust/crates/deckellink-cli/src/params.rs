@@ -1,9 +1,8 @@
 //! Machine parameter commands (stage 3): check, compare, read into the archive, write with all locks.
 //!
-//! Writing requires, in this order: profile `parameters.allow_write`, `--freischalten` plus a
-//! confirmation for this session (one CLI run), a backup read in the same run, a clean check,
-//! the diff, the write gate, the typed phrase `PARAMETER SCHREIBEN` and finally a
-//! verification read. No remote parameter commands are ever sent.
+//! Writing: a backup read in the same run, a clean check, the diff, the write gate, one
+//! confirmation (`j`) and finally a verification read. Checksums and EOT are completed on a
+//! copy. No remote parameter commands are ever sent.
 
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
@@ -17,7 +16,6 @@ use deckellink_core::parameters::transfer::{read_parameters, write_parameters};
 use deckellink_core::parameters::{
     analyze_parameters, diff_parameters, evaluate_parameter_write_gate, parameter_profile, prepare_parameter_payload,
     sample_parameters, GateInput, ParameterBackupInfo, ParameterCandidate, PARAMETER_WRITE_NOTICE,
-    WRITE_CONFIRMATION_PHRASE,
 };
 use deckellink_core::profile::parse_profile_text;
 use deckellink_core::transfer::receiver::{process_received, ReceivedProgram};
@@ -157,7 +155,7 @@ fn ask(prompt: &str, expected: &str) -> bool {
     std::io::stdin().lock().read_line(&mut line).is_ok() && line.trim() == expected
 }
 
-/// `param-write <datei> (--port ...|--sim) --freischalten [--archiv DIR]`.
+/// `param-write <datei> (--port ...|--sim) [--archiv DIR]`.
 pub fn param_write(args: &[String]) -> Result<ExitCode, String> {
     let options = parse_options(args)?;
     let profile = load_profile(options.profile.as_deref())?;
@@ -167,26 +165,13 @@ pub fn param_write(args: &[String]) -> Result<ExitCode, String> {
     print_analysis(&path, &parameter_profile(&profile), &candidate.analysis);
     print_structure(candidate.structure().as_ref());
 
-    // Locks that need no transfer are checked first - nothing is read or sent before.
-    if !profile.parameters.allow_write {
-        eprintln!(
-            "Gesperrt: Profil {} erlaubt kein Schreiben von Maschinenparametern (parameters.allow_write).",
-            profile.id
-        );
-        return Ok(ExitCode::from(1));
+    for note in &candidate.notes {
+        println!("Ergänzt (Kopie, Originaldatei unverändert): {note}");
     }
-    if !options.unlock {
-        eprintln!("Gesperrt: Schreibfunktion für diese Sitzung nicht freigeschaltet (Option --freischalten).");
-        return Ok(ExitCode::from(1));
-    }
+    // Checks that need no transfer come first - nothing is read or sent before.
     if candidate.analysis.has_errors() || candidate.payload.is_none() {
         let reason = candidate.transform_error.clone().unwrap_or_else(|| "Parameterdatei enthält Prüffehler".into());
         eprintln!("Gesperrt: {reason}");
-        return Ok(ExitCode::from(1));
-    }
-    eprintln!("\n{PARAMETER_WRITE_NOTICE}\n");
-    if !ask("Schreibfunktion für diese Sitzung freischalten? (ja eintippen): ", "ja") {
-        eprintln!("Nicht freigeschaltet - nichts geschrieben.");
         return Ok(ExitCode::from(1));
     }
     let archive = archive_for(&options);
@@ -207,12 +192,8 @@ pub fn param_write(args: &[String]) -> Result<ExitCode, String> {
         complete: backup_read.stored.complete(),
     };
     let gate = evaluate_parameter_write_gate(&GateInput {
-        profile: &profile,
-        session_unlocked: true,
         candidate: Some(&candidate),
         backup: Some(&backup),
-        now: clock.now(),
-        port_label: &backup_read.port,
         simulation: options.sim,
         port: &backup_read.port,
         busy: false,
@@ -229,7 +210,7 @@ pub fn param_write(args: &[String]) -> Result<ExitCode, String> {
         return Ok(ExitCode::from(1));
     }
 
-    // Step 2: typed confirmation immediately before the transfer.
+    // Step 2: one confirmation immediately before the transfer.
     let payload = match &candidate.payload {
         Some(payload) => payload.clone(),
         None => prepare_parameter_payload(&candidate.data, &profile).map_err(|e| e.to_string())?,
@@ -237,7 +218,7 @@ pub fn param_write(args: &[String]) -> Result<ExitCode, String> {
     let mode = if options.sim { "SIMULATION - keine Verbindung zur Maschine" } else { "REALE ÜBERTRAGUNG" };
     eprintln!(
         "\nSchritt 2/3 - Schreiben ({mode})\nAnschluss {}, Profil {} ({}), Protokoll {}\nDatei {} (SHA-256 {}…), Sicherung {}\n\
-         Parametereingabe an der CNC freigeben (Schlüsselschalter/Schlüsselzahl) und Einlesen starten.",
+         Parametereingabe an der CNC freigeben (Schlüsselschalter/Schlüsselzahl) und Einlesen starten.\n{PARAMETER_WRITE_NOTICE}",
         backup_read.port,
         profile.display_name,
         profile.verification_status.label(),
@@ -246,10 +227,7 @@ pub fn param_write(args: &[String]) -> Result<ExitCode, String> {
         candidate.analysis.sha256.get(..16).unwrap_or_default(),
         backup.path_name
     );
-    if !ask(
-        &format!("Zum Schreiben {WRITE_CONFIRMATION_PHRASE} eintippen (alles andere bricht ab): "),
-        WRITE_CONFIRMATION_PHRASE,
-    ) {
+    if !ask("Jetzt schreiben? (j eintippen, alles andere bricht ab): ", "j") {
         eprintln!("Parameter wurden nicht geschrieben.");
         return Ok(ExitCode::from(1));
     }

@@ -6,8 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use deckellink_core::appdata::AppPaths;
-use deckellink_core::parameters::{sample_parameters, WRITE_CONFIRMATION_PHRASE};
-use deckellink_core::profile::{builtin_profiles, profile_to_json};
+use deckellink_core::parameters::sample_parameters;
 use deckellink_core::transfer::{ReceiveState, SendState};
 use deckellink_gui::app::{Action, DeckelApp, Dialog, Page};
 use deckellink_gui::lib_app::LibAction;
@@ -172,7 +171,7 @@ fn drip_feed_only_with_lsv2_and_acknowledgement() {
     h.act(Action::SelectProfile("dialog11_lsv2_7e1".into()));
     h.app.test_machine = Some("lsv2_dripfeed".into());
     h.act(Action::RequestSend { drip_feed: true });
-    assert!(matches!(h.app.dialog, Some(Dialog::ConfirmSend { drip_feed: true, drip_ack: false, .. })));
+    assert!(matches!(h.app.dialog, Some(Dialog::ConfirmSend { drip_feed: true, .. })));
     h.frame();
     h.act(Action::ConfirmSend { suppress_safety_notice: false });
     h.wait_idle();
@@ -180,35 +179,24 @@ fn drip_feed_only_with_lsv2_and_acknowledgement() {
 }
 
 #[test]
-fn parameter_write_needs_every_lock() {
+fn parameter_write_with_one_confirmation() {
     let mut h = Harness::new("params");
-    // profile allowing writes, imported as a user profile (built-in profiles stay locked)
-    let mut profile = builtin_profiles().0.into_iter().find(|p| p.id == "dialog11_7n1_rtscts").unwrap();
-    profile.id = "test_schreiben".into();
-    profile.display_name = "Test mit Schreibfreigabe".into();
-    profile.parameters.allow_write = true;
-    let profile_file = h.root.join("import.json");
     std::fs::create_dir_all(&h.root).unwrap();
-    std::fs::write(&profile_file, profile_to_json(&profile).to_string()).unwrap();
-    // one value changed and the checksum of its group corrected (+1 for '7' → '8')
+    // one value changed by hand, checksum left as it was: DeckelLink corrects it on the copy
     let sample = String::from_utf8(sample_parameters()).unwrap();
-    let info = deckellink_core::parameters::fileformat::parse_parameter_file(sample.as_bytes()).unwrap();
-    let old = info.groups[1].checksum.clone().unwrap();
-    let new = format!("{:04X}", u16::from_str_radix(&old, 16).unwrap() + 1);
-    let edited =
-        sample.replace("M01001 37", "M01001 38").replace(&format!("?\r\n{old}\r\n"), &format!("?\r\n{new}\r\n"));
-    assert!(deckellink_core::parameters::fileformat::check_checksums(edited.as_bytes()).ok());
+    let edited = sample.replace("M01001 37", "M01001 38");
     let candidate_file = h.root.join("NEU.par");
-    std::fs::write(&candidate_file, edited).unwrap();
+    std::fs::write(&candidate_file, &edited).unwrap();
 
     h.act(Action::Navigate(Page::Parameters));
     h.act(Action::ParamSelectFile(candidate_file.clone()));
     let gate = h.app.parameter_gate();
     assert!(!gate.allowed);
-    assert!(gate.reasons.iter().any(|r| r.contains("Profil erlaubt kein Schreiben")));
+    assert!(gate.reasons.iter().any(|r| r.contains("Keine Sicherung")), "{:?}", gate.reasons);
+    let candidate = h.app.param.candidate.clone().unwrap();
+    assert_eq!(candidate.mismatched, 1, "{:?}", candidate.notes);
+    assert_eq!(std::fs::read_to_string(&candidate_file).unwrap(), edited, "original file unchanged");
 
-    h.act(Action::ImportProfile(profile_file));
-    h.act(Action::SelectProfile("test_schreiben".into()));
     h.act(Action::ParamRead);
     h.wait_idle();
     assert!(h.app.param.backup.is_some(), "{:?}", h.app.param.status);
@@ -217,27 +205,19 @@ fn parameter_write_needs_every_lock() {
     h.app.param.filter = "01001".into();
     h.frame();
     h.app.param.filter.clear();
-    assert!(h.app.parameter_gate().reasons.iter().any(|r| r.contains("nicht freigeschaltet")));
-
-    h.act(Action::ParamRequestUnlock);
-    assert_eq!(h.app.dialog, Some(Dialog::ParamUnlock));
-    h.frame();
-    h.act(Action::ParamConfirmUnlock);
     assert!(h.app.parameter_gate().allowed, "{:?}", h.app.parameter_gate().reasons);
 
-    // wrong phrase: nothing is written
+    // one window, one click
     h.act(Action::ParamRequestWrite);
-    h.app.dialog = Some(Dialog::ParamWrite { phrase: "parameter schreiben".into(), ack: true });
+    assert_eq!(h.app.dialog, Some(Dialog::ParamWrite));
     h.frame();
-    h.act(Action::ParamConfirmWrite);
-    assert!(!h.app.busy() && h.app.param.last_written.is_none());
-
+    h.act(Action::CloseDialog);
+    assert!(!h.app.busy() && h.app.param.last_written.is_none(), "cancel writes nothing");
     h.act(Action::ParamRequestWrite);
-    h.app.dialog = Some(Dialog::ParamWrite { phrase: WRITE_CONFIRMATION_PHRASE.into(), ack: true });
     h.act(Action::ParamConfirmWrite);
     assert!(h.app.busy());
     h.wait_idle();
-    assert!(h.app.param.backup.is_none(), "backup invalid after writing");
+    assert!(h.app.param.backup.is_none(), "backup of this session invalid after writing");
     assert!(h.app.param.last_written.is_some());
 
     // verification read (the simulator always returns the sample, so a deviation is reported)
@@ -245,6 +225,38 @@ fn parameter_write_needs_every_lock() {
     h.wait_idle();
     let (identical, text) = h.app.param.verify.clone().unwrap();
     assert!(!identical && text.contains("ABWEICHUNG"), "{text}");
+}
+
+#[test]
+fn saved_backup_is_used_in_a_new_session() {
+    let mut h = Harness::new("params-saved");
+    std::fs::create_dir_all(&h.root).unwrap();
+    h.act(Action::Navigate(Page::Parameters));
+    h.act(Action::ParamRead);
+    h.wait_idle();
+    assert!(h.app.param.backup.is_some());
+    // a new session: nothing read yet, the saved backup counts
+    h.app.param.backup = None;
+    h.app.refresh_parameter_sets();
+    assert!(h.app.param_backup().is_some());
+    let edited = String::from_utf8(sample_parameters()).unwrap().replace("M02001 53", "M02001 54");
+    let file = h.root.join("NEU2.par");
+    std::fs::write(&file, edited).unwrap();
+    h.act(Action::ParamSelectFile(file));
+    assert!(h.app.parameter_gate().allowed, "{:?}", h.app.parameter_gate().reasons);
+
+    // change one more value in the list: an edited copy becomes the file to write
+    h.act(Action::ParamSetValue { line: 9, value: "99".into() });
+    let candidate = h.app.param.candidate.clone().unwrap();
+    assert!(candidate.name.starts_with("NEU2_geaendert"), "{}", candidate.name);
+    let text = String::from_utf8_lossy(&candidate.data).into_owned();
+    assert!(text.contains("M01001 99\r\n") && text.contains("M02001 54\r\n"), "{text}");
+    assert!(deckellink_core::parameters::fileformat::check_checksums(&candidate.data).ok());
+    assert!(h.root.join("parameters").join("bearbeitet").join("NEU2_geaendert.par").is_file());
+    assert!(h.app.parameter_gate().allowed, "{:?}", h.app.parameter_gate().reasons);
+    // a line that is no parameter is refused
+    h.act(Action::ParamSetValue { line: 0, value: "1".into() });
+    assert!(h.app.message.clone().unwrap_or_default().contains("keine Parameterzeile"));
 }
 
 #[test]
@@ -695,9 +707,9 @@ fn cnc_files_page_is_start_page_and_changes_need_confirmation() {
     ext(&mut h, ExternAction::Confirm);
     assert!(h.app.ext.dialog.is_some() && !h.app.busy(), "wrong number typed");
     ext(&mut h, ExternAction::Discard);
-    // rename: old number typed, new number must be free
+    // rename: the new number must be free
     ext(&mut h, ExternAction::AskRename("10".into()));
-    h.app.ext.dialog = Some(ExternDialog::Rename { from: "10".into(), to: "20".into(), typed: "10".into() });
+    h.app.ext.dialog = Some(ExternDialog::Rename { from: "10".into(), to: "20".into() });
     ext(&mut h, ExternAction::Confirm);
     assert!(h.app.ext.status.as_ref().is_some_and(|s| s.1.contains("schon")), "{:?}", h.app.ext.status);
     assert!(!h.app.busy());
@@ -732,7 +744,7 @@ fn tool_table_sync_with_the_control() {
     assert!(h.app.tools_dirty(), "saved only with F4");
     let t1 = h.app.lib.tools.iter().find(|t| t.number == 1).unwrap().clone();
     assert_eq!((t1.name.as_str(), t1.length, t1.diameter), ("3D Taster", 160.0, 8.0));
-    // writing: merged file keeps the fields of the control, needs typed TT
+    // writing: merged file keeps the fields of the control, one click starts it
     h.app.lib.tools.iter_mut().find(|t| t.number == 1).unwrap().length = 161.0;
     h.act(Action::Extern(ExternAction::ToolsAskWrite));
     let Some(ExternDialog::WriteTools { data, .. }) = h.app.ext.dialog.clone() else { panic!("no dialog") };
@@ -743,7 +755,9 @@ fn tool_table_sync_with_the_control() {
     );
     h.frame();
     h.act(Action::Extern(ExternAction::Confirm));
-    assert!(h.app.ext.dialog.is_some() && !h.app.busy(), "TT not typed");
+    // accepted without typing; here the job itself stops at the missing LSV2 profile
+    assert!(h.app.ext.dialog.is_none(), "{:?}", h.app.ext.status);
+    assert!(h.app.ext.status.as_ref().is_some_and(|s| s.1.contains("LSV2-Profil")), "{:?}", h.app.ext.status);
 }
 
 #[test]

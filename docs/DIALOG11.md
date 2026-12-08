@@ -10,6 +10,8 @@ An einer FP2A (Maschine 2819-1110, Softwarestand 4.274) wurden folgende Punkte a
 
 **Parameternamen:** DeckelLink kennt 938 Parameternamen aus den MP-Deskriptoren der Firmware 7.07 (statische Analyse der EPROMs durch den Benutzer). Sie sind fest eingebaut und werden nur angezeigt. Die Zuordnung ist nicht an der Maschine geprüft (Prüfliste Nr. 56).
 
+**Maschinenparameter mit 7.07 (Emulator-Analyse des Benutzers, Repository „Deckel-Dialog-11-Reverse-Engineering“, Stage 120–145):** Die Firmware liest die Parametereingabe über die NSI (DUART1 Kanal A) zeilenweise. Sie wertet `%` (Gruppe), `M` (Parameter) und `?` (Gruppenende, danach Speichern) aus und beendet die Eingabe bei EOT (0x04). Bei vollem Puffer schaltet die NSI RTS ab; ohne Beachtung gehen Zeichen verloren (`M0110` statt `M01110`). Das Parameterprofil verwendet deshalb RTS/CTS. Die Prüfsumme je Gruppe ist die ASCII-Summe von Kopf- und Parameterzeilen ohne Leerzeichen und Zeilenenden. Sie stimmt bei allen 23 Gruppen der 7.07-Sicherung der FP2A mit der Berechnung von DeckelLink überein. Im Emulator wurde der komplette Satz (11 939 Bytes und EOT) mit Ergebnis 0 angenommen. An der realen Maschine ist das Schreiben noch nicht geprüft (Prüfliste Nr. 58).
+
 **Werkzeugseite mit 7.07:** Neu ist das Feld „Verrundungsradius RV“ neben Versatz X/Y/Z (Foto des Benutzers, 05.12.2026). DeckelLink erhält ein `RV` der Steuerung beim Zurückschreiben von `%TT` unverändert. Die Schreibweise in der Datei ist noch nicht geprüft (Prüfliste Nr. 57).
 
 **KONFIG I/O (abgelesen):**

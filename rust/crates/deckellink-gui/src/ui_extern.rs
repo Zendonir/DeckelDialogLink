@@ -623,7 +623,7 @@ pub fn dialog(app: &mut DeckelApp, ui: &mut Ui) {
                         .color(DIM),
                 );
             }
-            ExternDialog::Rename { from, to, typed } => {
+            ExternDialog::Rename { from, to } => {
                 ui.horizontal(|ui| {
                     ui.label(format!("%{from} umbenennen in %"));
                     ui.add(egui::TextEdit::singleline(to).desired_width(90.0));
@@ -632,10 +632,6 @@ pub fn dialog(app: &mut DeckelApp, ui: &mut Ui) {
                     "Ablauf: Sicherung holen und speichern → unter neuer Nummer senden → zurücklesen und vergleichen → \
                      erst dann die alte Nummer löschen.",
                 );
-                ui.horizontal(|ui| {
-                    ui.label(format!("Zum Bestätigen {from} eintippen:"));
-                    ui.add(egui::TextEdit::singleline(typed).desired_width(90.0));
-                });
             }
             ExternDialog::Delete { name, typed } => {
                 ui.label(format!(
@@ -647,7 +643,7 @@ pub fn dialog(app: &mut DeckelApp, ui: &mut Ui) {
                     ui.add(egui::TextEdit::singleline(typed).desired_width(90.0));
                 });
             }
-            ExternDialog::WriteTools { data, typed } => {
+            ExternDialog::WriteTools { data } => {
                 ui.label(
                     "Die Werkzeugdaten der Steuerung (Längen, Radien) werden durch die Werte von DeckelLink ersetzt. \
                      Ablauf: %TT sichern → alte Tabelle löschen → neue senden → zurücklesen und vergleichen. Wird die \
@@ -656,10 +652,6 @@ pub fn dialog(app: &mut DeckelApp, ui: &mut Ui) {
                 ui.label(RichText::new("Werte vor der Bearbeitung an der Maschine kontrollieren!").color(RED));
                 egui::CollapsingHeader::new("Neue Werkzeugtabelle ansehen").id_salt("tt-new").show(ui, |ui| {
                     ui.label(RichText::new(crate::extern_app::readable(data)).monospace().color(CYAN));
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Zum Bestätigen TT eintippen:");
-                    ui.add(egui::TextEdit::singleline(typed).desired_width(90.0));
                 });
             }
         }
