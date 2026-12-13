@@ -575,6 +575,8 @@ class MainWindow(QMainWindow):
             return SimulatedTransport(serial, config, self._clock())
         if purpose == "format":
             serial = capture_settings(serial)
+        if purpose in ("param_read", "param_write"):
+            serial = parameter_profile(self.profile).serial
         return create_hardware_transport(
             self.connection_kind, self.config.port, self.config.network_host, self.config.network_port, serial
         )

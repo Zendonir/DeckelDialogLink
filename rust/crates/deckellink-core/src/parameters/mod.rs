@@ -91,10 +91,31 @@ pub fn parameter_transfer_settings(profile: &Profile) -> TransferSettings {
     }
 }
 
-/// Profile variant used for parameter transfers (inactivity end, no M30 logic).
+/// Hardware handshake of every parameter transfer (user decision 2026-12-13): the NSI drops
+/// RTS while it stores a batch of lines; without RTS/CTS characters are lost and the control
+/// reports 8214 "Programmformat falsch". XON/XOFF is switched off (it would mix with the data).
+pub fn with_parameter_handshake(profile: &Profile) -> Profile {
+    let mut forced = profile.clone();
+    forced.serial.rts_cts = true;
+    forced.serial.xon_xoff = false;
+    forced
+}
+
+/// Note for the log when [`with_parameter_handshake`] changed the selected profile.
+pub fn parameter_handshake_note(profile: &Profile) -> Option<String> {
+    (!profile.serial.rts_cts || profile.serial.xon_xoff).then(|| {
+        format!(
+            "Profil {} hat {} – für Maschinenparameter wird immer RTS/CTS verwendet",
+            profile.id,
+            profile.serial.flow_control_label()
+        )
+    })
+}
+
+/// Profile variant used for parameter transfers (inactivity end, no M30 logic, RTS/CTS).
 pub fn parameter_profile(profile: &Profile) -> Profile {
     let p = &profile.parameters;
-    let mut effective = profile.clone();
+    let mut effective = with_parameter_handshake(profile);
     effective.transfer = parameter_transfer_settings(profile);
     effective.receive.end_detection = EndDetection::Inactivity;
     effective.receive.inactivity_timeout_ms = p.inactivity_timeout_ms;
@@ -559,6 +580,19 @@ mod tests {
         assert!(set_parameter_value(BACKUP, 99, "1").is_err());
         // empty value: the line keeps only the number (as the control writes empty text values)
         assert!(String::from_utf8_lossy(&set_parameter_value(BACKUP, 2, "").unwrap()).contains("\r\nM65034\r\n"));
+    }
+
+    #[test]
+    fn parameter_transfers_always_use_rts_cts() {
+        let (profiles, _) = crate::profile::builtin_profiles();
+        for profile in &profiles {
+            let mut p = profile.clone();
+            p.serial.xon_xoff = true;
+            let effective = parameter_profile(&p);
+            assert!(effective.serial.rts_cts && !effective.serial.xon_xoff, "{}", p.id);
+            assert!(parameter_handshake_note(&p).is_some());
+            assert!(parameter_handshake_note(&effective).is_none());
+        }
     }
 
     #[test]

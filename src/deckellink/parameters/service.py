@@ -58,10 +58,16 @@ def parameter_transfer_settings(profile: Profile) -> TransferSettings:
 
 
 def parameter_profile(profile: Profile) -> Profile:
-    """Profile variant used for parameter transfers (inactivity end, no M30 logic)."""
+    """Profile variant used for parameter transfers (inactivity end, no M30 logic, RTS/CTS).
+
+    Every parameter transfer uses the RTS/CTS hardware handshake (user decision 2026-12-13):
+    the control drops RTS while it stores a batch of lines; without handshake characters
+    are lost and it reports 8214 "Programmformat falsch".
+    """
     p = profile.parameters
     return replace(
         profile,
+        serial=replace(profile.serial, rts_cts=True, xon_xoff=False),
         transfer=parameter_transfer_settings(profile),
         receive=replace(
             profile.receive,

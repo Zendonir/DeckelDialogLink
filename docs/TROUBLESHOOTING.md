@@ -50,6 +50,8 @@ Im Terminal erscheinen Steuerzeichen lesbar als `<ENQ>`, `<DLE>`, `<STX>`, `<ETX
 
 ## Maschinenparameter
 - „Schreiben gesperrt: …" nennt alle fehlenden Voraussetzungen (Profilfreigabe, Sitzungsfreischaltung, aktuelle Sicherung, Prüffehler, keine Änderungen).
+- **Steuerung meldet „8214: Programmformat falsch" beim Einlesen der Parameter:** Meist sind unterwegs Zeichen verloren gegangen. Beim Speichern der Parameter schaltet die Steuerung RTS ab; ohne Handshake sendet der PC weiter und Zeichen fallen weg. DeckelLink sendet und empfängt Maschinenparameter deshalb **immer mit RTS/CTS**, egal was im Profil steht (Entscheidung des Benutzers vom 13.12.2026). Das Kabel muss RTS und CTS durchverbinden; sonst bricht DeckelLink mit „Sendefreigabe (CTS) nicht erteilt" bzw. Schreib-Timeout ab. Weitere Ursachen: Baudrate oder Parität im Profil passen nicht zu KONFIG I/O (Gerät 5: 4800 7E1), oder die Datei ist keine Parameterdatei der Steuerung. Zum Testen eine von der Steuerung ausgegebene Datei verwenden und nur einen Wert ändern.
+- Bei **TCP-Rohdaten** sieht DeckelLink CTS nicht: Der Hardware-Handshake muss dann im Adapter eingestellt sein.
 - „Keine Parameter empfangen": Parameterausgabe an der CNC nicht gestartet oder Wartezeit (`parameters.first_byte_timeout_ms`) zu kurz.
 - Kontrolle meldet „ABWEICHUNG": Steuerung hat die Datei nicht oder nur teilweise übernommen – Parameter an der CNC prüfen, Maschine nicht verfahren.
 

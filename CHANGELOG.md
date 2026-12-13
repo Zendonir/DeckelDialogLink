@@ -4,6 +4,10 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ## [Unveröffentlicht]
 
+### Behoben
+- **Maschinenparameter immer mit Handshake RTS/CTS** (Entscheidung des Benutzers vom 13.12.2026): Beim Schreiben über das Profil „4800 7E1 ohne Handshake“ meldete die FP2A „8214: Programmformat falsch“. Die Steuerung schaltet RTS ab, während sie die Parameter speichert; ohne Handshake gingen Zeichen verloren. DeckelLink liest und schreibt Parameter jetzt immer mit RTS/CTS (und ohne XON/XOFF), Baudrate und Datenformat kommen weiter aus dem Profil. Das Protokoll vermerkt, wenn das gewählte Profil anders eingestellt ist. Gilt für Oberfläche, Kommandozeile und die Python-Version. Das Kabel muss RTS und CTS durchverbinden.
+- Doku: `docs/DIALOG11.md` behauptete, das Parameterprofil verwende bereits RTS/CTS; das stimmte für 7E1 nicht.
+
 ## [Rust 0.10.0-alpha.15] – 2026-12-08
 
 ### Geändert – weniger Meldungen und Haken (Entscheidung des Benutzers vom 08.12.2026)

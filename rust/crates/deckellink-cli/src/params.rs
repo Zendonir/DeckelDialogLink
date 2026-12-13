@@ -14,8 +14,9 @@ use deckellink_core::parameters::archive::{ParameterArchive, StoredParameterSet}
 use deckellink_core::parameters::fileformat::{compatibility_problems, parse_parameter_file, ParameterFileInfo};
 use deckellink_core::parameters::transfer::{read_parameters, write_parameters};
 use deckellink_core::parameters::{
-    analyze_parameters, diff_parameters, evaluate_parameter_write_gate, parameter_profile, prepare_parameter_payload,
-    sample_parameters, GateInput, ParameterBackupInfo, ParameterCandidate, PARAMETER_WRITE_NOTICE,
+    analyze_parameters, diff_parameters, evaluate_parameter_write_gate, parameter_handshake_note, parameter_profile,
+    prepare_parameter_payload, sample_parameters, GateInput, ParameterBackupInfo, ParameterCandidate,
+    PARAMETER_WRITE_NOTICE,
 };
 use deckellink_core::profile::parse_profile_text;
 use deckellink_core::transfer::receiver::{process_received, ReceivedProgram};
@@ -79,6 +80,15 @@ pub fn param_diff(args: &[String]) -> Result<ExitCode, String> {
     Ok(if diff.identical() { ExitCode::SUCCESS } else { ExitCode::from(1) })
 }
 
+/// Profile for parameter transfers: always with RTS/CTS (user decision 2026-12-13).
+fn load_parameter_profile(options: &Options) -> Result<Profile, String> {
+    let profile = load_profile(options.profile.as_deref())?;
+    if let Some(note) = parameter_handshake_note(&profile) {
+        println!("Hinweis: {note}");
+    }
+    Ok(deckellink_core::parameters::with_parameter_handshake(&profile))
+}
+
 fn archive_for(options: &Options) -> ParameterArchive {
     ParameterArchive::new(Path::new(options.archive.as_deref().unwrap_or(".")))
 }
@@ -137,7 +147,7 @@ fn read_into_archive(options: &Options, profile: &Profile, archive: &ParameterAr
 /// `param-read (--port|--tcp|--rfc2217|--sim) [--archiv DIR]`: store the CNC's parameter output.
 pub fn param_read(args: &[String]) -> Result<ExitCode, String> {
     let options = parse_options(args)?;
-    let profile = load_profile(options.profile.as_deref())?;
+    let profile = load_parameter_profile(&options)?;
     if !options.positional.is_empty() {
         return Err(USAGE.into());
     }
@@ -158,7 +168,7 @@ fn ask(prompt: &str, expected: &str) -> bool {
 /// `param-write <datei> (--port ...|--sim) [--archiv DIR]`.
 pub fn param_write(args: &[String]) -> Result<ExitCode, String> {
     let options = parse_options(args)?;
-    let profile = load_profile(options.profile.as_deref())?;
+    let profile = load_parameter_profile(&options)?;
     let [file] = options.positional.as_slice() else { return Err(USAGE.into()) };
     let path = PathBuf::from(file);
     let candidate = ParameterCandidate::new(file_name(&path), read_file(&path)?, &profile);

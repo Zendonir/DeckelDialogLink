@@ -15,7 +15,7 @@ Ablauf für den nächsten Test an der Maschine. Die Schritte bauen aufeinander a
 1. `DeckelLink-Rust-0.10.0-alpha.12-Setup-x64.exe` installieren und starten. Auf der Seite **Diagnose** sollte die Version 0.10.0-alpha.12 stehen.
 2. **Einstellungen**:
    - Profil Normalbetrieb: *DIALOG 11 – DNC/LSV2 9600 7E1 (Gerät 6)*.
-   - Profil Maschinenparameter: das Profil für Gerät 5 mit 4800 Baud, das beim letzten Mal funktioniert hat.
+   - Profil Maschinenparameter: das Profil für Gerät 5 mit 4800 Baud, das beim letzten Mal funktioniert hat. Für Parameter verwendet DeckelLink immer RTS/CTS; das Kabel muss RTS und CTS durchverbinden.
    - Schnittstelle COM1.
 3. An der CNC unter Datentransfer **DNC extern** wählen (Gerät 6).
 

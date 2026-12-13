@@ -1146,7 +1146,7 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
     let param_profile = app.param_profile();
     ui.label(
         RichText::new(format!(
-            "Profil für Parameter: {} ({}) – änderbar unter 8 Einstellungen",
+            "Profil für Parameter: {} ({}) – Parameter immer mit Handshake RTS/CTS, Profil änderbar unter 8 Einstellungen",
             param_profile.display_name,
             param_profile.serial.summary()
         ))

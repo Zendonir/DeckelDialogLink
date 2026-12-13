@@ -228,3 +228,12 @@ def test_write_parameters_plain_and_lsv2(profile_a: Profile, repo: ProfileReposi
 
 def test_sample_parameters_are_marked_as_simulation() -> None:
     assert b"M65000 SIMULATION" in SAMPLE_PARAMETERS and b"M65033 SIMULATOR" in SAMPLE_PARAMETERS
+
+
+def test_parameter_transfers_always_use_rts_cts(repo: ProfileRepository) -> None:
+    for profile in repo.profiles:
+        selected = replace(profile, serial=replace(profile.serial, rts_cts=False, xon_xoff=True))
+        effective = parameter_profile(selected)
+        assert effective.serial.rts_cts
+        assert not effective.serial.xon_xoff
+        assert effective.serial.baud_rate == profile.serial.baud_rate

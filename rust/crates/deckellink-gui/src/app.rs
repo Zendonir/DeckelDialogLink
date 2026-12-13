@@ -12,8 +12,8 @@ use deckellink_core::parameters::archive::{ParameterArchive, StoredParameterSet}
 use deckellink_core::parameters::fileformat::check_checksums;
 use deckellink_core::parameters::transfer::{read_parameters, write_parameters};
 use deckellink_core::parameters::{
-    diff_parameters, evaluate_parameter_write_gate, parameter_profile, GateInput, ParameterBackupInfo,
-    ParameterCandidate, ParameterDiff, ParameterWriteGate,
+    diff_parameters, evaluate_parameter_write_gate, parameter_handshake_note, parameter_profile,
+    with_parameter_handshake, GateInput, ParameterBackupInfo, ParameterCandidate, ParameterDiff, ParameterWriteGate,
 };
 use deckellink_core::profilestore::ProfileStore;
 use deckellink_core::transfer::dnc_transfer::{uses_dnc, DncProgramReceiver, DncProgramSender};
@@ -418,12 +418,23 @@ impl DeckelApp {
         evaluate_receive_gate(self.simulation(), &self.target(), self.busy())
     }
 
-    /// Profile for machine parameters (own setting, otherwise the active profile).
-    pub fn param_profile(&self) -> Profile {
+    /// Profile selected for machine parameters (own setting, otherwise the active profile).
+    pub fn param_profile_selected(&self) -> Profile {
         if self.config.parameter_profile_id.is_empty() {
             return self.profile.clone();
         }
         self.store.get(&self.config.parameter_profile_id).cloned().unwrap_or_else(|| self.profile.clone())
+    }
+
+    /// Profile used for machine parameters: the selected one, always with RTS/CTS.
+    pub fn param_profile(&self) -> Profile {
+        with_parameter_handshake(&self.param_profile_selected())
+    }
+
+    fn log_parameter_handshake(&mut self) {
+        if let Some(note) = parameter_handshake_note(&self.param_profile_selected()) {
+            self.log.info(note);
+        }
     }
 
     pub fn parameter_gate(&self) -> ParameterWriteGate {
@@ -1122,6 +1133,7 @@ impl DeckelApp {
         if wait_ms > 0 {
             profile.receive.first_byte_timeout_ms = wait_ms;
         }
+        self.log_parameter_handshake();
         let mut transport = self.transport(&profile, Purpose::ParamRead);
         let archive = ParameterArchive::new(&self.paths.root);
         self.param.error = None;
@@ -1319,6 +1331,7 @@ impl DeckelApp {
         ));
         let written = candidate.data.clone();
         let profile = self.param_profile();
+        self.log_parameter_handshake();
         let mut transport = self.transport(&profile, Purpose::ParamWrite);
         self.param.error = None;
         self.param.progress = None;
