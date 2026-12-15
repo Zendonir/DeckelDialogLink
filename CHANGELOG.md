@@ -4,6 +4,8 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ## [Unveröffentlicht]
 
+## [Rust 0.10.0-alpha.16] – 2026-12-15
+
 ### Neu – Erkenntnisse aus dem Reverse-Engineering-Repository (Stand 15.12.2026)
 - **Parameterdatei wird gesendet wie mit dem im Emulator geprüften Werkzeug des Benutzers:** Vor dem ersten `%` und nach dem EOT wird nichts mitgeschickt, NUL-Zeichen und Leerzeilen entfallen, jede Zeile endet mit CR LF, am Ende genau ein EOT (auf einer Kopie). Zeichen vor dem Gruppenkopf konnten die Steuerung ebenfalls zu „8214: Programmformat falsch“ bringen.
 - **Beschädigte Parameterdateien werden nicht geschrieben:** Stimmt die Prüfsumme einer Gruppe nicht und enthält sie Zeilen, die keine Parameterzeilen sind (z. B. `105204 0`), sieht das nach Übertragungsfehlern aus. DeckelLink berechnet dafür keine neue Prüfsumme und sperrt das Schreiben mit der Bitte, neu auszulesen. Von Hand geänderte Werte werden wie bisher ergänzt.
