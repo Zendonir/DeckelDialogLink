@@ -12,9 +12,9 @@ use deckellink_core::model::{
 use crate::app::{Action, DeckelApp};
 use crate::theme::{fields, lamp, message, mono_bold, screen_box, screen_key, Tone, DIM, GREEN, ORANGE, TEXT, YELLOW};
 
-/// Baud rates the DIALOG 11 offers in KONFIG I/O (value list of `MC:IOKONF` in the 7.07 NPP
-/// ROM, RE repository docs/NSI_BIDIRECTIONAL_LINK.md); 19200 is the maximum.
-const BAUD_RATES: [u32; 13] = [75, 110, 134, 150, 300, 600, 1200, 1800, 2000, 2400, 4800, 9600, 19200];
+/// Baud rates offered (decision of the user, 2026-12-15); all are in the KONFIG I/O value list
+/// of the 7.07 NPP ROM (RE repository docs/NSI_BIDIRECTIONAL_LINK.md), 19200 is the maximum.
+const BAUD_RATES: [u32; 7] = deckellink_core::parameters::PARAMETER_BAUD_RATES;
 
 /// Built-in manual: repository documents compiled into the program.
 pub const HELP_DOCUMENTS: [(&str, &str); 11] = [

@@ -104,6 +104,18 @@ pub fn with_parameter_handshake(profile: &Profile) -> Profile {
     forced
 }
 
+/// Baud rates offered for machine parameters (decision of the user, 2026-12-15).
+pub const PARAMETER_BAUD_RATES: [u32; 7] = [300, 600, 1200, 2400, 4800, 9600, 19200];
+
+/// `profile` with the baud rate chosen for parameters (`0` keeps the profile's rate).
+pub fn with_parameter_baud(profile: &Profile, baud: u32) -> Profile {
+    let mut out = profile.clone();
+    if PARAMETER_BAUD_RATES.contains(&baud) {
+        out.serial.baud_rate = baud;
+    }
+    out
+}
+
 /// Longest wait for CTS during a parameter write (RE repository, `d11.mp_receive.send`).
 pub const PARAMETER_CTS_WAIT_MS: u64 = 60_000;
 
@@ -759,6 +771,15 @@ mod tests {
         assert!(candidate.payload.is_none());
         // hand-written file without checksum: completed, not treated as damaged
         assert!(damaged_groups(b"%MPG05 (ACHSEN)\r\nM05204 7\r\n").is_empty());
+    }
+
+    #[test]
+    fn parameter_baud_only_from_the_list() {
+        let (profiles, _) = crate::profile::builtin_profiles();
+        let Some(p) = profiles.first() else { return };
+        assert_eq!(with_parameter_baud(p, 19_200).serial.baud_rate, 19_200);
+        assert_eq!(with_parameter_baud(p, 0).serial.baud_rate, p.serial.baud_rate);
+        assert_eq!(with_parameter_baud(p, 38_400).serial.baud_rate, p.serial.baud_rate);
     }
 
     #[test]

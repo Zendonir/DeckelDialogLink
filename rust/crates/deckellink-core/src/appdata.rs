@@ -156,6 +156,9 @@ pub struct AppConfig {
     /// Profile for reading and writing machine parameters ("" = the active profile), e.g.
     /// device 5 (RS232) while programs use device 6 (DNC).
     pub parameter_profile_id: String,
+    /// Baud rate for machine parameters (0 = from the parameter profile); only values of
+    /// [`crate::parameters::PARAMETER_BAUD_RATES`]. Handshake is always RTS/CTS.
+    pub parameter_baud: u32,
     pub show_safety_notice: bool,
     pub log_level: String,
     pub raw_traffic_logging: bool,
@@ -188,6 +191,7 @@ impl Default for AppConfig {
             simulation_scenario: "send_ok".into(),
             active_profile_id: "dialog11_7n1_rtscts".into(),
             parameter_profile_id: String::new(),
+            parameter_baud: 0,
             show_safety_notice: true,
             log_level: "INFO".into(),
             raw_traffic_logging: false,
@@ -263,6 +267,12 @@ impl AppConfig {
                         _ => config.raw_traffic_logging = flag,
                     }
                 }
+                "parameter_baud" => match value.as_u64().and_then(|n| u32::try_from(n).ok()) {
+                    Some(baud) if baud == 0 || crate::parameters::PARAMETER_BAUD_RATES.contains(&baud) => {
+                        config.parameter_baud = baud;
+                    }
+                    _ => warnings.push(format!("Ungültige Baudrate für Parameter: {value}")),
+                },
                 "network_port" | "terminal_history_lines" | "font_scale_percent" => {
                     let Some(number) = value.as_u64() else {
                         warnings.push(format!("Ungültiger Wert für {key}: {value}"));
@@ -309,6 +319,7 @@ impl AppConfig {
             "simulation_scenario": self.simulation_scenario,
             "active_profile_id": self.active_profile_id,
             "parameter_profile_id": self.parameter_profile_id,
+            "parameter_baud": self.parameter_baud,
             "show_safety_notice": self.show_safety_notice,
             "log_level": self.log_level,
             "raw_traffic_logging": self.raw_traffic_logging,
@@ -568,6 +579,19 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("deckellink-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn parameter_baud_round_trip_and_validation() {
+        let config = AppConfig { parameter_baud: 19_200, ..AppConfig::default() };
+        let (back, warnings) = AppConfig::from_json(&config.to_json());
+        assert_eq!(back.parameter_baud, 19_200);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut map = config.to_json();
+        map.insert("parameter_baud".into(), json!(38_400));
+        let (bad, warnings) = AppConfig::from_json(&map);
+        assert_eq!(bad.parameter_baud, 0);
+        assert_eq!(warnings.len(), 1);
     }
 
     #[test]

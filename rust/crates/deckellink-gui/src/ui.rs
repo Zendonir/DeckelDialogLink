@@ -1494,6 +1494,32 @@ fn settings_page(app: &mut DeckelApp, ui: &mut Ui) {
                 }
             });
         });
+        ui.add_enabled_ui(!app.busy(), |ui| {
+            ui.horizontal(|ui| {
+                ui.label("Baudrate für Parameter:");
+                let current = app.config.parameter_baud;
+                let base = app.param_profile_selected().serial.baud_rate;
+                let label = |b: u32| if b == 0 { format!("wie Profil ({base})") } else { b.to_string() };
+                let mut chosen = current;
+                egui::ComboBox::from_id_salt("param-baud").selected_text(label(current)).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut chosen, 0, label(0));
+                    for baud in deckellink_core::parameters::PARAMETER_BAUD_RATES {
+                        ui.selectable_value(&mut chosen, baud, baud.to_string());
+                    }
+                });
+                if chosen != current {
+                    app.config.parameter_baud = chosen;
+                    app.push(Action::SaveConfig);
+                }
+            });
+        });
+        ui.label(
+            RichText::new(
+                "Handshake für Parameter: immer RTS/CTS (fest, nicht änderbar). Die Baudrate muss zu KD76 \
+                 „Konfig I/O“ an der Steuerung passen (KD7 MP Transfer: Kanal 1, Gerät 1).",
+            )
+            .color(CYAN),
+        );
         ui.label(
             RichText::new(
                 "Für Parameter auslesen und schreiben, z. B. Gerät 5 (RS232 4800 7E1), während Programme über \

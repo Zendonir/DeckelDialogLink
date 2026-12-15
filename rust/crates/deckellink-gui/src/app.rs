@@ -428,7 +428,11 @@ impl DeckelApp {
 
     /// Profile used for machine parameters: the selected one, always with RTS/CTS.
     pub fn param_profile(&self) -> Profile {
-        with_parameter_handshake(&self.param_profile_selected())
+        let profile = deckellink_core::parameters::with_parameter_baud(
+            &self.param_profile_selected(),
+            self.config.parameter_baud,
+        );
+        with_parameter_handshake(&profile)
     }
 
     fn log_parameter_handshake(&mut self) {

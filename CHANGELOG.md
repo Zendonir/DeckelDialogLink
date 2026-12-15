@@ -4,6 +4,9 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ## [Unveröffentlicht]
 
+### Neu
+- **Baudrate für Maschinenparameter wählbar** (Entscheidung des Benutzers vom 15.12.2026): Einstellungen → Profil Maschinenparameter, Auswahl 300, 600, 1200, 2400, 4800, 9600, 19200 oder „wie Profil“. Der Handshake bleibt fest RTS/CTS und ist nicht änderbar. Der Profil-Editor bietet dieselben sieben Baudraten an.
+
 ### Behoben
 - **Abgebrochenes Parameterschreiben sagt, wo es stehen blieb:** „0 von … Bytes – die Steuerung hat nie die Sendefreigabe (CTS) gegeben“ (CNC nicht in KD7 Einlesen/Start oder CTS-Leitung fehlt) oder Gruppe und Zeile, bei der die Steuerung angehalten hat. Das Protokoll vermerkt Bytes und Schnittstelleneinstellung. Beim Parameterschreiben wartet DeckelLink bis zu 60 s auf CTS (wie das KD7-Werkzeug des Benutzers), weil die Steuerung beim Speichern pausiert (Rust und Python).
 
