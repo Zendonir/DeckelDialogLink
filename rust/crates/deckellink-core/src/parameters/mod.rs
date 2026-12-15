@@ -98,6 +98,13 @@ pub fn with_parameter_handshake(profile: &Profile) -> Profile {
     let mut forced = profile.clone();
     forced.serial.rts_cts = true;
     forced.serial.xon_xoff = false;
+    // DTR on as Windows programs (NC-Link) and the owner's KD7 tool leave it; the control may
+    // only give CTS while it sees DTR.
+    forced.serial.initial_dtr = true;
+    // Small blocks like the KD7 tool (64 bytes), so little is queued when CTS drops.
+    if forced.transfer.packet_size == 0 {
+        forced.transfer.packet_size = PARAMETER_BLOCK_BYTES;
+    }
     // The control holds CTS off while it stores the groups; wait as long as the owner's
     // tested KD7 tool does (60 s) before giving up.
     forced.serial.write_timeout_ms = forced.serial.write_timeout_ms.max(PARAMETER_CTS_WAIT_MS);
@@ -115,6 +122,9 @@ pub fn with_parameter_baud(profile: &Profile, baud: u32) -> Profile {
     }
     out
 }
+
+/// Block size of parameter writes (RE repository, `d11.mp_receive.send`, chunk = 64).
+pub const PARAMETER_BLOCK_BYTES: u64 = 64;
 
 /// Longest wait for CTS during a parameter write (RE repository, `d11.mp_receive.send`).
 pub const PARAMETER_CTS_WAIT_MS: u64 = 60_000;
@@ -161,7 +171,7 @@ pub fn parameter_handshake_note(profile: &Profile) -> Option<String> {
 pub fn parameter_profile(profile: &Profile) -> Profile {
     let p = &profile.parameters;
     let mut effective = with_parameter_handshake(profile);
-    effective.transfer = parameter_transfer_settings(profile);
+    effective.transfer = parameter_transfer_settings(&effective);
     effective.receive.end_detection = EndDetection::Inactivity;
     effective.receive.inactivity_timeout_ms = p.inactivity_timeout_ms;
     effective.receive.first_byte_timeout_ms = p.first_byte_timeout_ms;
@@ -800,6 +810,8 @@ mod tests {
             let effective = parameter_profile(&p);
             assert!(effective.serial.rts_cts && !effective.serial.xon_xoff, "{}", p.id);
             assert!(effective.serial.write_timeout_ms >= PARAMETER_CTS_WAIT_MS);
+            assert!(effective.serial.initial_dtr);
+            assert!(effective.transfer.packet_size > 0);
             assert!(parameter_handshake_note(&p).is_some());
             assert!(parameter_handshake_note(&effective).is_none());
         }

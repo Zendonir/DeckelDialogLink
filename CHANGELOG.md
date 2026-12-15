@@ -4,6 +4,12 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ## [Unveröffentlicht]
 
+## [Rust 0.10.0-alpha.17] – 2026-12-15
+
+### Geändert – Vergleich mit NC-Link (OneCNC)
+- **Parameter mit DTR an:** NC-Link (Windows-Programm, Einstellung laut Forenberichten 9600 7E1, RTS/CTS an, XON/XOFF und DTR/DSR aus) lässt wie jedes Windows-Programm DTR eingeschaltet, ebenso das KD7-Werkzeug des Benutzers. DeckelLink hatte DTR ausgeschaltet (Profilwert `initial_dtr: false`). Möglicherweise gibt die Steuerung CTS nur bei anliegendem DTR frei – das würde erklären, warum beim Schreiben mit RTS/CTS nichts ankam. Für Maschinenparameter ist DTR jetzt immer an (Rust und Python).
+- **Parameter in 64-Byte-Blöcken** wie das KD7-Werkzeug des Benutzers, damit beim Abschalten von CTS wenig im Puffer steht.
+
 ### Neu
 - **Baudrate für Maschinenparameter wählbar** (Entscheidung des Benutzers vom 15.12.2026): Einstellungen → Profil Maschinenparameter, Auswahl 300, 600, 1200, 2400, 4800, 9600, 19200 oder „wie Profil“. Der Handshake bleibt fest RTS/CTS und ist nicht änderbar. Der Profil-Editor bietet dieselben sieben Baudraten an.
 

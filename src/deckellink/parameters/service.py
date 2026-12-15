@@ -59,6 +59,8 @@ def parameter_transfer_settings(profile: Profile) -> TransferSettings:
 
 # Longest wait for CTS during a parameter write (the control stores the groups meanwhile).
 PARAMETER_CTS_WAIT_MS = 60_000
+# Block size of parameter writes (owner's KD7 tool sends 64 bytes at a time).
+PARAMETER_BLOCK_BYTES = 64
 
 
 def parameter_profile(profile: Profile) -> Profile:
@@ -76,8 +78,14 @@ def parameter_profile(profile: Profile) -> Profile:
             rts_cts=True,
             xon_xoff=False,
             write_timeout_ms=max(profile.serial.write_timeout_ms, PARAMETER_CTS_WAIT_MS),
+            # DTR on as Windows programs (NC-Link) and the owner's KD7 tool leave it.
+            initial_dtr=True,
         ),
-        transfer=parameter_transfer_settings(profile),
+        transfer=replace(
+            parameter_transfer_settings(profile),
+            # small blocks like the owner's KD7 tool, little queued when CTS drops
+            packet_size=profile.transfer.packet_size or PARAMETER_BLOCK_BYTES,
+        ),
         receive=replace(
             profile.receive,
             end_detection=EndDetection.INACTIVITY,
