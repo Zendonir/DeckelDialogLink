@@ -298,13 +298,32 @@ pub struct ParameterCandidate {
 impl ParameterCandidate {
     /// Analyse `data` and prepare the transfer bytes (only if the analysis has no errors).
     pub fn new(name: impl Into<String>, data: Vec<u8>, profile: &Profile) -> Self {
-        let (data, notes, mismatched) = complete_parameter_file(&data);
+        let (tape, mut notes) = clean_parameter_tape(&data);
+        let damaged = damaged_groups(&tape);
+        let (data, more, mismatched) = complete_parameter_file(&tape);
+        notes.extend(more);
         let mut analysis = analyze_parameters(&data, profile);
         // External files: only a rough check of the content blocks (decision of the user)
         for finding in &mut analysis.findings {
             if ROUGH_ONLY.contains(&finding.code.as_str()) && finding.severity == Severity::Error {
                 finding.severity = Severity::Warning;
             }
+        }
+        if !damaged.is_empty() {
+            analysis.findings.insert(
+                0,
+                Finding {
+                    code: "PARAM_DAMAGED".into(),
+                    severity: Severity::Error,
+                    message: format!(
+                        "Datei vermutlich bei der Übertragung beschädigt – {}. DeckelLink repariert keine \
+                         Prüfsumme einer beschädigten Gruppe; bitte an der CNC erneut auslesen.",
+                        damaged.join("; ")
+                    ),
+                    lines: Vec::new(),
+                    count: damaged.len(),
+                },
+            );
         }
         if let Some(problem) = rough_structure_problem(&data) {
             analysis.findings.insert(
@@ -364,6 +383,94 @@ pub fn rough_structure_problem(data: &[u8]) -> Option<String> {
         (0, _) => Some("Keine Gruppenkopfzeile (%…) gefunden – das ist keine Parameterdatei.".into()),
         _ => None,
     }
+}
+
+/// The tape as the control reads it (like the owner's tested transfer tool, RE repository
+/// `d11.mp_receive.prepare_send`): everything before the first `%` and from the first EOT on is
+/// dropped (one EOT is kept), NUL bytes and blank lines are removed, every line ends with
+/// CR LF. Works on a copy;
+/// returns the cleaned bytes and notes on what was removed. Data without `%` is returned as is.
+pub fn clean_parameter_tape(data: &[u8]) -> (Vec<u8>, Vec<String>) {
+    let mut notes = Vec::new();
+    let Some(start) = data.iter().position(|b| *b == b'%') else {
+        return (data.to_vec(), notes);
+    };
+    let mut body = data.get(start..).unwrap_or_default();
+    if data.get(..start).is_some_and(|lead| lead.iter().any(|b| !matches!(b, b'\r' | b'\n' | 0))) {
+        notes
+            .push(format!("{start} Zeichen vor dem ersten „%“ entfernt (die Steuerung erwartet dort den Gruppenkopf)"));
+    }
+    let had_eot = body.contains(&0x04);
+    if let Some(eot) = body.iter().position(|b| *b == 0x04) {
+        let tail = body.get(eot + 1..).unwrap_or_default();
+        if tail.iter().any(|b| !matches!(b, b'\r' | b'\n' | b' ' | 0 | 0x04)) {
+            notes.push(format!("{} Zeichen nach dem Übertragungsende EOT entfernt", tail.len()));
+        }
+        body = body.get(..eot).unwrap_or_default();
+    }
+    let text: Vec<u8> = body.iter().copied().filter(|b| *b != 0).collect();
+    let mut out = Vec::with_capacity(text.len() + 64);
+    let mut blank = 0usize;
+    for line in text.split(|b| *b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let line = line.split(|b| *b == b'\r').collect::<Vec<_>>();
+        for part in line {
+            if part.iter().all(|b| *b == b' ' || *b == b'\t') {
+                blank += usize::from(!part.is_empty() || !out.is_empty());
+                continue;
+            }
+            out.extend_from_slice(part);
+            out.extend_from_slice(b"\r\n");
+        }
+    }
+    if blank > 1 {
+        notes.push("Leerzeilen entfernt".into());
+    }
+    if had_eot {
+        out.push(0x04);
+    }
+    (out, notes)
+}
+
+/// Groups whose checksum line does not match and that contain lines which are neither a head,
+/// a parameter line (`Mnnnnn …`), `?` nor the checksum – the sign of characters lost or changed
+/// on the wire (e.g. `105204 0`, seen in the RE repository's emulator exports, stage 186).
+/// Such groups are never "repaired" by a new checksum.
+pub fn damaged_groups(data: &[u8]) -> Vec<String> {
+    let text = decode_ascii(data);
+    let mut out = Vec::new();
+    let mut group: Option<(String, String, Vec<String>)> = None; // (label, checksum body, odd lines)
+    let mut expect_sum: Option<(String, String, Vec<String>)> = None;
+    for raw in text.lines() {
+        let line = raw.trim_end();
+        if let Some((label, body, odd)) = expect_sum.take() {
+            let computed = crate::tooldb::d11_checksum(body.as_bytes());
+            let given = line.trim().to_uppercase();
+            let is_sum = given.len() == 4 && given.bytes().all(|b| b.is_ascii_hexdigit());
+            if is_sum && given != computed && given != "0000" && !odd.is_empty() {
+                let shown: Vec<String> = odd.iter().take(3).map(|l| format!("„{l}“")).collect();
+                out.push(format!("{label}: Prüfsumme {given} statt {computed}, Zeile {}", shown.join(", ")));
+            }
+            continue;
+        }
+        if line.starts_with('%') {
+            let label = line.split([' ', '(']).next().unwrap_or_default().to_string();
+            group = Some((label, format!("{line}\n"), Vec::new()));
+            continue;
+        }
+        let Some((label, body, odd)) = group.as_mut() else { continue };
+        if line.trim() == "?" {
+            expect_sum = Some((std::mem::take(label), std::mem::take(body), std::mem::take(odd)));
+            group = None;
+            continue;
+        }
+        body.push_str(line);
+        body.push('\n');
+        if !line.trim().is_empty() && names::line_number(line.trim()).is_none() {
+            odd.push(line.trim().to_string());
+        }
+    }
+    out
 }
 
 /// Copy of a parameter file as it is written: missing or wrong group checksums computed like
@@ -580,6 +687,45 @@ mod tests {
         assert!(set_parameter_value(BACKUP, 99, "1").is_err());
         // empty value: the line keeps only the number (as the control writes empty text values)
         assert!(String::from_utf8_lossy(&set_parameter_value(BACKUP, 2, "").unwrap()).contains("\r\nM65034\r\n"));
+    }
+
+    #[test]
+    fn tape_is_cleaned_like_the_tested_transfer_tool() {
+        let raw = b"\0\0\r\nXX\r\n%MPG01 (TEST)\nM01001 1\r\n\r\nM01002 2\n?\n0000\n\x04\r\nGARBAGE";
+        let (tape, notes) = clean_parameter_tape(raw);
+        assert_eq!(tape, b"%MPG01 (TEST)\r\nM01001 1\r\nM01002 2\r\n?\r\n0000\r\n\x04");
+        assert_eq!(notes.len(), 3, "{notes:?}");
+        let (done, _, _) = complete_parameter_file(&tape);
+        assert_eq!(done.iter().filter(|b| **b == 0x04).count(), 1);
+        assert!(done.ends_with(b"\r\n\x04"));
+        // a clean tape stays byte for byte as it is
+        let (same, none) = clean_parameter_tape(&tape);
+        assert_eq!(same, tape);
+        assert!(none.is_empty());
+    }
+
+    #[test]
+    fn damaged_groups_are_not_repaired() {
+        let good = b"%MPG05 (ACHSEN)\r\nM05204 0\r\nM05205 1\r\n?\r\n";
+        let sum = crate::tooldb::d11_checksum(b"%MPG05 (ACHSEN)\r\nM05204 0\r\nM05205 1\r\n");
+        let mut file = good.to_vec();
+        file.extend_from_slice(format!("{sum}\r\n").as_bytes());
+        assert!(damaged_groups(&file).is_empty());
+        // a lost "M" on the wire: odd line and a checksum that no longer matches
+        let broken = String::from_utf8_lossy(&file).replace("M05204 0", "105204 0");
+        let found = damaged_groups(broken.as_bytes());
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("105204 0"));
+        let profile = crate::profile::builtin_profiles()
+            .0
+            .into_iter()
+            .next()
+            .map(|p| ParameterCandidate::new("x", broken.into_bytes(), &p));
+        let Some(candidate) = profile else { return };
+        assert!(candidate.analysis.has_errors());
+        assert!(candidate.payload.is_none());
+        // hand-written file without checksum: completed, not treated as damaged
+        assert!(damaged_groups(b"%MPG05 (ACHSEN)\r\nM05204 7\r\n").is_empty());
     }
 
     #[test]

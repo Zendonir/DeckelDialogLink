@@ -14,6 +14,10 @@ An einer FP2A (Maschine 2819-1110, Softwarestand 4.274) wurden folgende Punkte a
 
 **Werkzeugseite mit 7.07:** Neu ist das Feld „Verrundungsradius RV“ neben Versatz X/Y/Z (Foto des Benutzers, 05.12.2026). DeckelLink erhält ein `RV` der Steuerung beim Zurückschreiben von `%TT` unverändert. Die Schreibweise in der Datei ist noch nicht geprüft (Prüfliste Nr. 57).
 
+**Wählbare Baudraten (aus dem 7.07-ROM, Wertliste der Datei `MC:IOKONF`, Reverse-Engineering-Repository):** 75, 110, 134, 150, 300, 600, 1200, 1800, 2000, 2400, 4800, 9600, 19200. Datenbits 5–8, Stoppbits 1/1,5/2, Parität keine/gerade/ungerade, Protokoll „--“ oder LSV2. 19200 geht ohne Firmware-Änderung. Der Profil-Editor bietet genau diese Werte an.
+
+**Maschinenparameter über KD7 „MP Transfer“ (Fotos und Beschreibung des Benutzers vom 13.12.2026):** Schlüsselschalter auf KD, KD7 „MP Transfer“ (Kanal 1, Gerät 1), Gruppen wählen. Auslesen: erst in DeckelLink PARAMETER AUSLESEN, dann an der CNC „Auslesen“ und „Start“. Einlesen: an der CNC „Einlesen“ und „Start“, dann in DeckelLink PARAMETER SCHREIBEN. Die Werte laufen über den Bildschirm; am Ende verschwindet die gelbe Markierung. Danach die Steuerung neu starten und zur Kontrolle erneut auslesen. KD76 „Konfig I/O“ zeigte: Gerät 1 und 2 RS232 4800 7E1, 3 1200 7E1, 4 2400 8N1, 5 4800 7E1, 6 DNC 9600 7E1 LSV2, 7 CASS 300 7E1. Das Werkzeug des Benutzers hat diesen Weg im Emulator Ende zu Ende geprüft (Senden in 64-Byte-Blöcken nur bei CTS, Zeilen mit CR LF, ein EOT am Ende).
+
 **KONFIG I/O (abgelesen):**
 
 | Gerät | Bezeichnung | Baud | Daten | Stopp | Parität | Protokoll |

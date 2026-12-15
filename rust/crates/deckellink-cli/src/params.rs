@@ -151,7 +151,8 @@ pub fn param_read(args: &[String]) -> Result<ExitCode, String> {
     if !options.positional.is_empty() {
         return Err(USAGE.into());
     }
-    if !wait_for_operator(&options, "Parameter auslesen: Parameterausgabe an der CNC starten.") {
+    if !wait_for_operator(&options, "Parameter auslesen: an der CNC KD7 „MP Transfer“, Auslesen und Start drücken.")
+    {
         eprintln!("Abgebrochen.");
         return Ok(ExitCode::from(1));
     }
@@ -198,7 +199,10 @@ pub fn param_write(args: &[String]) -> Result<ExitCode, String> {
         eprintln!("\nOhne Sicherung: kein Vergleich, kein Rückweg.");
         None
     } else {
-        if !wait_for_operator(&options, "\nSchritt 1/3 - Sicherung: Parameterausgabe an der CNC starten.") {
+        if !wait_for_operator(
+            &options,
+            "\nSchritt 1/3 - Sicherung: an der CNC KD7 „MP Transfer“, Auslesen und Start drücken.",
+        ) {
             eprintln!("Abgebrochen - nichts geschrieben.");
             return Ok(ExitCode::from(1));
         }
@@ -242,7 +246,7 @@ pub fn param_write(args: &[String]) -> Result<ExitCode, String> {
     let mode = if options.sim { "SIMULATION - keine Verbindung zur Maschine" } else { "REALE ÜBERTRAGUNG" };
     eprintln!(
         "\nSchritt 2/3 - Schreiben ({mode})\nAnschluss {}, Profil {} ({}), Protokoll {}\nDatei {} (SHA-256 {}…), Sicherung {}\n\
-         Parametereingabe an der CNC freigeben (Schlüsselschalter/Schlüsselzahl) und Einlesen starten.\n{PARAMETER_WRITE_NOTICE}",
+         An der CNC: Schlüsselschalter KD, KD7 „MP Transfer“, Einlesen und Start drücken.\n{PARAMETER_WRITE_NOTICE}",
         target_label,
         profile.display_name,
         profile.verification_status.label(),
@@ -273,7 +277,10 @@ pub fn param_write(args: &[String]) -> Result<ExitCode, String> {
     );
 
     // Step 3: verification by reading again.
-    if !wait_for_operator(&options, "\nSchritt 3/3 - Kontrolle: Parameterausgabe an der CNC erneut starten.") {
+    if !wait_for_operator(
+        &options,
+        "\nSchritt 3/3 - Kontrolle: Steuerung neu starten, dann an der CNC KD7 Auslesen und Start drücken.",
+    ) {
         eprintln!("KONTROLLE NICHT DURCHGEFÜHRT - Parameter vor dem Verfahren unbedingt auslesen und vergleichen!");
         return Ok(ExitCode::from(1));
     }

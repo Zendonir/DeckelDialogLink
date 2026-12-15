@@ -79,7 +79,16 @@ Danach folgt ein Bestätigungsdialog mit Diff, Warnhinweis, Pflicht-Checkbox (�
 
 Geschrieben wird immer als Speicherübertragung (nie im Nachladebetrieb), byteweise wie gelesen einschließlich des abschließenden `EOT` (bei LSV2 ersetzt das Protokoll-`EOT` das Datei-`EOT`). Jeder Schreibvorgang wird mit Dateiname, SHA-256, Sicherung und Anzahl der Änderungen im Log protokolliert (ohne Parameterinhalte).
 
+## Was DeckelLink vor dem Schreiben an der Kopie macht (Rust)
+
+Wie das im Emulator geprüfte Übertragungswerkzeug des Benutzers (Reverse-Engineering-Repository, `d11.mp_receive.prepare_send`):
+
+- Alles vor dem ersten `%` und alles nach dem ersten EOT wird weggelassen, NUL-Zeichen und Leerzeilen ebenfalls. Jede Zeile endet mit CR LF, am Ende steht genau ein EOT. Das Bestätigungsfenster nennt, was entfernt wurde.
+- Fehlende oder falsche Prüfsummen werden ergänzt bzw. korrigiert, **außer** in einer Gruppe, deren Prüfsumme nicht stimmt **und** die Zeilen enthält, die keine Parameterzeilen sind (z. B. `105204 0` statt `M05204 0`). Das ist das Bild verlorener oder verfälschter Zeichen bei der Übertragung. Eine solche Datei wird nicht geschrieben („Datei vermutlich bei der Übertragung beschädigt“); bitte erneut auslesen. Eine neue Prüfsumme würde den Schaden verdecken und verfälschte Werte in die Steuerung bringen.
+
 ## Nach dem Schreiben – Kontrolle
+
+Wenn die gelbe Markierung in KD7 weg ist: Steuerung neu starten, dann erneut auslesen (KD7 Auslesen, Start). DeckelLink vergleicht automatisch mit der geschriebenen Datei.
 
 Nach dem Senden ist die bisherige Sicherung ungültig. Lesen Sie die Parameter **erneut aus**: DeckelLink vergleicht automatisch die ausgelesenen mit den geschriebenen Daten und meldet „stimmen überein" oder „ABWEICHUNG" mit Diff. Die Maschine erst verfahren, wenn die Kontrolle passt und die Parameter nach Herstellervorgaben geprüft sind.
 

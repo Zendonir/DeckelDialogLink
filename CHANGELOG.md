@@ -4,6 +4,12 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ## [Unveröffentlicht]
 
+### Neu – Erkenntnisse aus dem Reverse-Engineering-Repository (Stand 15.12.2026)
+- **Parameterdatei wird gesendet wie mit dem im Emulator geprüften Werkzeug des Benutzers:** Vor dem ersten `%` und nach dem EOT wird nichts mitgeschickt, NUL-Zeichen und Leerzeilen entfallen, jede Zeile endet mit CR LF, am Ende genau ein EOT (auf einer Kopie). Zeichen vor dem Gruppenkopf konnten die Steuerung ebenfalls zu „8214: Programmformat falsch“ bringen.
+- **Beschädigte Parameterdateien werden nicht geschrieben:** Stimmt die Prüfsumme einer Gruppe nicht und enthält sie Zeilen, die keine Parameterzeilen sind (z. B. `105204 0`), sieht das nach Übertragungsfehlern aus. DeckelLink berechnet dafür keine neue Prüfsumme und sperrt das Schreiben mit der Bitte, neu auszulesen. Von Hand geänderte Werte werden wie bisher ergänzt.
+- **Baudraten der Steuerung im Profil-Editor:** genau die Werte aus der KONFIG-I/O-Liste des 7.07-ROM (75 bis 19200, auch 1800 und 2000); 38400 kann die DIALOG 11 nicht und wird nicht mehr angeboten.
+- **Bedienschritte für KD7 „MP Transfer“** auf der Parameterseite, im Bestätigungsfenster und in der Kommandozeile: Auslesen erst am PC, dann an der CNC Auslesen und Start; Schreiben erst an der CNC Einlesen und Start, dann am PC; danach Steuerung neu starten und zur Kontrolle auslesen.
+
 ### Behoben
 - **Maschinenparameter immer mit Handshake RTS/CTS** (Entscheidung des Benutzers vom 13.12.2026): Beim Schreiben über das Profil „4800 7E1 ohne Handshake“ meldete die FP2A „8214: Programmformat falsch“. Die Steuerung schaltet RTS ab, während sie die Parameter speichert; ohne Handshake gingen Zeichen verloren. DeckelLink liest und schreibt Parameter jetzt immer mit RTS/CTS (und ohne XON/XOFF), Baudrate und Datenformat kommen weiter aus dem Profil. Das Protokoll vermerkt, wenn das gewählte Profil anders eingestellt ist. Gilt für Oberfläche, Kommandozeile und die Python-Version. Das Kabel muss RTS und CTS durchverbinden.
 - Doku: `docs/DIALOG11.md` behauptete, das Parameterprofil verwende bereits RTS/CTS; das stimmte für 7E1 nicht.

@@ -33,7 +33,10 @@ fn edited_sample() -> Vec<u8> {
         .unwrap()
         .replace("M01001 37", "M01001 38")
         .replace("?\r\n29D4\r\n", "?\r\n29D5\r\n")
-        .into_bytes()
+        // the copy ends with EOT, nothing after it (as the tested transfer tool sends it)
+        .trim_end_matches(['\r', '\n'])
+        .as_bytes()
+        .to_vec()
 }
 
 #[test]
@@ -105,7 +108,7 @@ fn lsv2_read_and_write() {
     assert_eq!(sent.state, SendState::Completed, "{:?}", sent.error);
     let arrived = target.record().received_program();
     let edited = edited_sample();
-    assert_eq!(arrived, edited.strip_suffix(b"\x04\r\n").unwrap());
+    assert_eq!(arrived, edited.strip_suffix(b"\x04").unwrap());
 }
 
 #[test]

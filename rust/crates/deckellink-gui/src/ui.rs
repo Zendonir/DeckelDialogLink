@@ -1141,7 +1141,7 @@ fn parameter_list(app: &mut DeckelApp, ui: &mut Ui) {
 
 fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
     ui.label(RichText::new(
-        "Parameter nur als Datei: Auslesen nach Start der Parameterausgabe an der CNC, Schreiben nur in eine an der CNC freigegebene Parametereingabe. Format der DIALOG 11 nicht verifiziert.",
+        "Parameter nur als Datei, an der CNC unter KD7 „MP Transfer“ (Schlüsselschalter KD). Auslesen: erst hier F1, dann an der CNC Auslesen und Start. Schreiben: an der CNC Einlesen und Start, dann hier F3. Danach die Steuerung neu starten und zur Kontrolle erneut auslesen.",
     ).color(DIM));
     let param_profile = app.param_profile();
     ui.label(
@@ -1185,7 +1185,7 @@ fn parameters_page(app: &mut DeckelApp, ui: &mut Ui) {
                 ),
                 None => {
                     ui.label(
-                        RichText::new("Noch keine Sicherung – einmal PARAMETER AUSLESEN (Ausgabe an der CNC starten).")
+                        RichText::new("Noch keine Sicherung – einmal PARAMETER AUSLESEN (danach an der CNC KD7: Auslesen, Start).")
                             .color(DIM),
                     );
                 }
@@ -1893,7 +1893,7 @@ fn param_write(app: &mut DeckelApp, ui: &mut Ui) {
         ui.label(RichText::new(format!("Hinweis: {warning}")).color(ORANGE));
     }
     ui.label(RichText::new(PARAMETER_WRITE_NOTICE).color(DIM));
-    ui.label("An der CNC: Parametereingabe freigeben (Schlüsselschalter/Schlüsselzahl) und Einlesen starten.");
+    ui.label("An der CNC: Schlüsselschalter KD, KD7 „MP Transfer“, Gruppen wählen, Einlesen und Start drücken – dann hier PARAMETER SCHREIBEN. Wenn die gelbe Markierung weg ist: Steuerung neu starten, dann zur Kontrolle auslesen.");
     let (cancelled, confirmed) =
         dialog_keys(ui, "ABBRUCH", "PARAMETER SCHREIBEN", gate.allowed, mode_fill(app.simulation()));
     if cancelled {
