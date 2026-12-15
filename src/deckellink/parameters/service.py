@@ -57,6 +57,10 @@ def parameter_transfer_settings(profile: Profile) -> TransferSettings:
     )
 
 
+# Longest wait for CTS during a parameter write (the control stores the groups meanwhile).
+PARAMETER_CTS_WAIT_MS = 60_000
+
+
 def parameter_profile(profile: Profile) -> Profile:
     """Profile variant used for parameter transfers (inactivity end, no M30 logic, RTS/CTS).
 
@@ -67,7 +71,12 @@ def parameter_profile(profile: Profile) -> Profile:
     p = profile.parameters
     return replace(
         profile,
-        serial=replace(profile.serial, rts_cts=True, xon_xoff=False),
+        serial=replace(
+            profile.serial,
+            rts_cts=True,
+            xon_xoff=False,
+            write_timeout_ms=max(profile.serial.write_timeout_ms, PARAMETER_CTS_WAIT_MS),
+        ),
         transfer=parameter_transfer_settings(profile),
         receive=replace(
             profile.receive,

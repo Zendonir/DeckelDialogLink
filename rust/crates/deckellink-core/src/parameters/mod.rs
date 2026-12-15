@@ -98,7 +98,40 @@ pub fn with_parameter_handshake(profile: &Profile) -> Profile {
     let mut forced = profile.clone();
     forced.serial.rts_cts = true;
     forced.serial.xon_xoff = false;
+    // The control holds CTS off while it stores the groups; wait as long as the owner's
+    // tested KD7 tool does (60 s) before giving up.
+    forced.serial.write_timeout_ms = forced.serial.write_timeout_ms.max(PARAMETER_CTS_WAIT_MS);
     forced
+}
+
+/// Longest wait for CTS during a parameter write (RE repository, `d11.mp_receive.send`).
+pub const PARAMETER_CTS_WAIT_MS: u64 = 60_000;
+
+/// Where an interrupted parameter write stopped, for the operator: nothing sent means the
+/// control never gave CTS; otherwise the group and line reached (no parameter values).
+pub fn write_stop_position(data: &[u8], bytes_sent: usize) -> String {
+    let total = data.len();
+    if bytes_sent == 0 {
+        return format!(
+            "0 von {total} Bytes gesendet – die Steuerung hat nie die Sendefreigabe (CTS) gegeben. \
+             An der CNC KD7 Einlesen und Start drücken (vorher eine alte Meldung quittieren) und das \
+             Kabel prüfen: CTS am PC muss mit RTS der Steuerung verbunden sein (Diagnose zeigt CTS)."
+        );
+    }
+    let done = data.get(..bytes_sent.min(total)).unwrap_or_default();
+    let line = done.iter().filter(|b| **b == b'\n').count() + 1;
+    let group = decode_ascii(done)
+        .lines()
+        .rfind(|l| l.starts_with('%'))
+        .map(|l| l.split([' ', '(']).next().unwrap_or_default().to_string())
+        .unwrap_or_else(|| "vor der ersten Gruppe".into());
+    format!(
+        "{bytes_sent} von {total} Bytes gesendet, angehalten in {group} (Zeile {line}). Die Steuerung hat \
+         die Sendefreigabe (CTS) länger als {} s zurückgehalten – meist hat sie den Empfang mit einer \
+         Meldung beendet (z. B. 8214). Bereits gesendete Gruppen können übernommen sein: neu auslesen \
+         und vergleichen.",
+        PARAMETER_CTS_WAIT_MS / 1000
+    )
 }
 
 /// Note for the log when [`with_parameter_handshake`] changed the selected profile.
@@ -729,6 +762,15 @@ mod tests {
     }
 
     #[test]
+    fn stop_position_names_group_and_line() {
+        let data = b"%MPG00 (KOPF)\r\nM65000 X\r\n?\r\n1234\r\n%MPG01 (A)\r\nM01001 5\r\n";
+        assert!(write_stop_position(data, 0).contains("nie die Sendefreigabe"));
+        let at = data.len() - 3;
+        let text = write_stop_position(data, at);
+        assert!(text.contains("%MPG01") && text.contains("Zeile 6"), "{text}");
+    }
+
+    #[test]
     fn parameter_transfers_always_use_rts_cts() {
         let (profiles, _) = crate::profile::builtin_profiles();
         for profile in &profiles {
@@ -736,6 +778,7 @@ mod tests {
             p.serial.xon_xoff = true;
             let effective = parameter_profile(&p);
             assert!(effective.serial.rts_cts && !effective.serial.xon_xoff, "{}", p.id);
+            assert!(effective.serial.write_timeout_ms >= PARAMETER_CTS_WAIT_MS);
             assert!(parameter_handshake_note(&p).is_some());
             assert!(parameter_handshake_note(&effective).is_none());
         }

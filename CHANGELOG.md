@@ -4,6 +4,9 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ## [Unveröffentlicht]
 
+### Behoben
+- **Abgebrochenes Parameterschreiben sagt, wo es stehen blieb:** „0 von … Bytes – die Steuerung hat nie die Sendefreigabe (CTS) gegeben“ (CNC nicht in KD7 Einlesen/Start oder CTS-Leitung fehlt) oder Gruppe und Zeile, bei der die Steuerung angehalten hat. Das Protokoll vermerkt Bytes und Schnittstelleneinstellung. Beim Parameterschreiben wartet DeckelLink bis zu 60 s auf CTS (wie das KD7-Werkzeug des Benutzers), weil die Steuerung beim Speichern pausiert (Rust und Python).
+
 ## [Rust 0.10.0-alpha.16] – 2026-12-15
 
 ### Neu – Erkenntnisse aus dem Reverse-Engineering-Repository (Stand 15.12.2026)

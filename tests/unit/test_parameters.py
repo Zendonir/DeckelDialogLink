@@ -236,4 +236,5 @@ def test_parameter_transfers_always_use_rts_cts(repo: ProfileRepository) -> None
         effective = parameter_profile(selected)
         assert effective.serial.rts_cts
         assert not effective.serial.xon_xoff
+        assert effective.serial.write_timeout_ms >= 60_000
         assert effective.serial.baud_rate == profile.serial.baud_rate

@@ -1356,9 +1356,24 @@ impl DeckelApp {
             self.set_status(StatusKind::Warning, "Parameter gesendet - zur Kontrolle erneut auslesen");
             self.log.warn("Parameter gesendet - Kontrolle durch erneutes Auslesen erforderlich");
         } else {
-            self.param.last_written = None;
+            let position = self
+                .param
+                .last_written
+                .take()
+                .map(|data| deckellink_core::parameters::write_stop_position(&data, result.bytes_sent));
             let kind = if result.state == SendState::Failed { StatusKind::Error } else { StatusKind::Warning };
-            self.param.status = Some((kind, result.state.label().into()));
+            let text = match &position {
+                Some(position) => format!("{}: {position}", result.state.label()),
+                None => result.state.label().into(),
+            };
+            self.log.warn(format!(
+                "Parameter schreiben nicht abgeschlossen: {} von {} Bytes, Profil {} ({})",
+                result.bytes_sent,
+                result.bytes_total,
+                result.profile_id,
+                self.param_profile().serial.summary()
+            ));
+            self.param.status = Some((kind, text));
             self.set_status(kind, result.state.label());
             self.param.error = result.error;
         }
