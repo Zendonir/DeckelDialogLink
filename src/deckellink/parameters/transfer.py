@@ -50,4 +50,7 @@ def write_parameters(
             callbacks=callbacks,
         )
         return sender.send(payload)
-    return ProgramSender(transport, effective, clock=clock, token=token, callbacks=callbacks).send(payload)
+    # CTS checked before every 4-byte block: the NSI tolerates only a few characters after it
+    # drops RTS, fewer than many USB adapters still send from their buffers (8214 at the machine).
+    plain = ProgramSender(transport, effective, clock=clock, token=token, callbacks=callbacks, cts_paced=True)
+    return plain.send(payload)

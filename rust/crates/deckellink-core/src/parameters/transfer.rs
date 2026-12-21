@@ -48,5 +48,9 @@ pub fn write_parameters(
         sender.program_name = "PARAMETER".into();
         return sender.send(payload);
     }
-    ProgramSender::new(transport, &effective, clock, token, events).send(payload)
+    // CTS checked before every 4-byte block: the NSI tolerates only a few characters after it
+    // drops RTS, fewer than many USB adapters still send from their buffers (8214 at the machine).
+    let mut sender = ProgramSender::new(transport, &effective, clock, token, events);
+    sender.cts_paced = true;
+    sender.send(payload)
 }

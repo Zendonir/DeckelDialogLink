@@ -4,6 +4,10 @@ Format nach [Keep a Changelog](https://keepachangelog.com/de/1.1.0/), Versionier
 
 ## [Unveröffentlicht]
 
+### Behoben
+- Maschinenparameter schreiben (KD7 „Einlesen“) brach an der Steuerung mit 8214 „Programmformat falsch“ ab. Ursache laut Firmware-Analyse 7.07: Die Schnittstellenkarte nimmt RTS erst zurück, wenn ihr Empfangspuffer fast voll ist, und verträgt danach nur wenige weitere Zeichen. DeckelLink hat bisher alle Daten auf einmal an Windows übergeben, und USB-Adapter senden nach dem Stoppsignal oft deutlich mehr nach. Jetzt prüft DeckelLink CTS vor jedem Block zu 4 Bytes selbst und sendet nie schneller als die Leitung (Rust und Python). Im Emulator mit der Originalfirmware lief das KD7-Einlesen mit bis zu 8 nachgeschobenen Zeichen fehlerfrei, mit 16 und mehr brach es ab; DeckelLink lässt jetzt höchstens 5 Zeichen unterwegs.
+- Fehlerhilfe: 8214 ist die Sammelmeldung für „Einlesen abgebrochen“. Die Fehlerhilfe nennt jetzt die Meldungen, die die Schnittstellenkarte kurz davor zeigt (8101, 8105, 8106, 8209–8213).
+
 ## [Rust 0.10.0-alpha.17] – 2026-12-15
 
 ### Geändert – Vergleich mit NC-Link (OneCNC)

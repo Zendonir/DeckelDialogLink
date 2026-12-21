@@ -36,6 +36,12 @@ log = logging.getLogger(__name__)
 
 DEFAULT_CHUNK = 64
 POLL_INTERVAL_S = 0.05
+# Block size of the CTS-paced send (machine parameters). The DIALOG 11 NSI drops RTS when
+# 1000 of its 1024 receive buffer places are used (NSI ROM 0x92668). In the emulated KD7
+# import (original 7.07 firmware) up to 8 characters after the RTS drop were accepted, 16
+# broke the input; 4-byte blocks keep at most 5 characters on the way.
+PACED_BLOCK_BYTES = 4
+PACED_POLL_S = 0.01
 
 
 @dataclass
@@ -55,7 +61,11 @@ class ProgramSender:
         clock: Clock | None = None,
         token: CancellationToken | None = None,
         callbacks: SendCallbacks | None = None,
+        cts_paced: bool = False,
     ) -> None:
+        # cts_paced: check CTS before every small block and never run ahead of the wire
+        # (machine parameters); does not rely on driver or USB adapter stopping in time.
+        self.cts_paced = cts_paced
         self.transport = transport
         self.profile = profile
         self.clock = clock or SystemClock()
@@ -184,6 +194,9 @@ class ProgramSender:
                 raise OperationCancelled("Abbruch während Handshake")
 
     def _send_bytes(self, data: bytes, tracker: ProgressTracker) -> None:
+        if self.cts_paced:
+            self._send_paced(data, tracker)
+            return
         settings = self.profile.transfer
         if settings.character_delay_ms > 0:
             unit = 1
@@ -204,6 +217,42 @@ class ProgramSender:
                 self._sleep_ms(settings.character_delay_ms)
             if settings.packet_size > 0 and settings.packet_delay_ms > 0 and offset % settings.packet_size == 0:
                 self._sleep_ms(settings.packet_delay_ms)
+
+    def _send_paced(self, data: bytes, tracker: ProgressTracker) -> None:
+        """Wait for CTS, write at most PACED_BLOCK_BYTES, wait until the block is on the wire."""
+        char_s = self.profile.serial.bits_per_character / max(self.profile.serial.baud_rate, 1)
+        for offset in range(0, len(data), PACED_BLOCK_BYTES):
+            self.token.raise_if_cancelled()
+            block = data[offset : offset + PACED_BLOCK_BYTES]
+            self._wait_for_cts()
+            started = self.clock.monotonic()
+            self._write_all(block, tracker)
+            rest = started + char_s * len(block) - self.clock.monotonic()
+            if rest > 0 and self.clock.sleep(rest, self.token.event):
+                raise OperationCancelled("Abbruch während Schreibvorgang")
+            self._drain(PACED_POLL_S)
+
+    def _wait_for_cts(self) -> None:
+        """Wait until the CNC gives CTS (transports without modem lines are not checked)."""
+        status = self.transport.get_modem_status()
+        if status.cts is not False:
+            return
+        if self.callbacks.on_modem:
+            self.callbacks.on_modem(status)
+        timeout_s = self.profile.serial.write_timeout_ms / 1000.0
+        deadline = self.clock.monotonic() + timeout_s
+        while True:
+            if self.clock.sleep(PACED_POLL_S, self.token.event):
+                raise OperationCancelled("Abbruch während Handshake")
+            status = self.transport.get_modem_status()
+            if status.cts is not False:
+                if self.callbacks.on_modem:
+                    self.callbacks.on_modem(status)
+                return
+            if self.clock.monotonic() >= deadline:
+                raise HandshakeTimeoutError(
+                    f"Keine Sendefreigabe (CTS) seit {timeout_s:.1f} s", self.transport.name, ("CTS",)
+                )
 
     def _write_all(self, block: bytes, tracker: ProgressTracker) -> None:
         timeout_s = self.profile.serial.write_timeout_ms / 1000.0
@@ -231,7 +280,7 @@ class ProgramSender:
             if self.clock.sleep(POLL_INTERVAL_S, self.token.event):
                 raise OperationCancelled("Abbruch während Schreibvorgang")
 
-    def _drain(self) -> None:
+    def _drain(self, poll_s: float = POLL_INTERVAL_S) -> None:
         """Wait until the driver's output buffer is empty (bounded by write timeout)."""
         timeout_s = self.profile.serial.write_timeout_ms / 1000.0
         deadline = self.clock.monotonic() + timeout_s
@@ -240,5 +289,5 @@ class ProgramSender:
                 raise TransportTimeoutError(
                     "Ausgangspuffer wurde nicht geleert (Handshake blockiert?)", self.transport.name
                 )
-            if self.clock.sleep(POLL_INTERVAL_S, self.token.event):
+            if self.clock.sleep(poll_s, self.token.event):
                 raise OperationCancelled("Abbruch beim Abschließen")

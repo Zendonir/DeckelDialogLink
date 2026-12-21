@@ -101,7 +101,8 @@ pub fn with_parameter_handshake(profile: &Profile) -> Profile {
     // DTR on as Windows programs (NC-Link) and the owner's KD7 tool leave it; the control may
     // only give CTS while it sees DTR.
     forced.serial.initial_dtr = true;
-    // Small blocks like the KD7 tool (64 bytes), so little is queued when CTS drops.
+    // Block size for other paths (LSV2/DNC); the plain write itself is CTS-paced in 4-byte
+    // blocks (`ProgramSender::cts_paced`).
     if forced.transfer.packet_size == 0 {
         forced.transfer.packet_size = PARAMETER_BLOCK_BYTES;
     }

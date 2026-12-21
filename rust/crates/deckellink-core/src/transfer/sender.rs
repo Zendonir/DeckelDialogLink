@@ -12,6 +12,13 @@ use crate::transport::{describe, ErrorKind, ModemStatus, Transport, TransportErr
 
 pub const DEFAULT_CHUNK: usize = 64;
 pub const POLL_INTERVAL_S: f64 = 0.05;
+/// Block size of the CTS-paced send (machine parameters). The DIALOG 11 NSI drops RTS when
+/// 1000 of its 1024 receive buffer places are used (NSI ROM 0x92668). In the emulated KD7
+/// import (original 7.07 firmware) up to 8 characters after the RTS drop were accepted, 16
+/// broke the input; 4-byte blocks keep at most 5 characters on the way.
+pub const PACED_BLOCK_BYTES: usize = 4;
+/// Poll interval while waiting for CTS in the paced send.
+pub const PACED_POLL_S: f64 = 0.01;
 
 enum Stop {
     Cancelled,
@@ -31,6 +38,9 @@ pub struct ProgramSender<'a> {
     token: &'a CancelToken,
     events: &'a mut dyn EventSink,
     pub state: SendState,
+    /// Check CTS before every small block and never run ahead of the wire (machine parameters).
+    /// Does not rely on the driver or USB adapter stopping in time when CTS drops.
+    pub cts_paced: bool,
 }
 
 impl std::fmt::Debug for ProgramSender<'_> {
@@ -52,7 +62,7 @@ impl<'a> ProgramSender<'a> {
         token: &'a CancelToken,
         events: &'a mut dyn EventSink,
     ) -> Self {
-        Self { transport, profile, clock, token, events, state: SendState::Ready }
+        Self { transport, profile, clock, token, events, state: SendState::Ready, cts_paced: false }
     }
 
     fn set_state(&mut self, state: SendState) {
@@ -174,6 +184,9 @@ impl<'a> ProgramSender<'a> {
     }
 
     fn send_bytes(&mut self, data: &[u8], tracker: &mut ProgressTracker<'_>) -> Result<(), Stop> {
+        if self.cts_paced {
+            return self.send_paced(data, tracker);
+        }
         let settings = self.profile.transfer.clone();
         let packet = usize::try_from(settings.packet_size).unwrap_or(0);
         let unit = if settings.character_delay_ms > 0 {
@@ -200,6 +213,74 @@ impl<'a> ProgramSender<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Paced send: wait for CTS, write at most `PACED_BLOCK_BYTES`, wait until the block has
+    /// left the driver and its time on the wire has passed, then check CTS again.
+    fn send_paced(&mut self, data: &[u8], tracker: &mut ProgressTracker<'_>) -> Result<(), Stop> {
+        let char_s = char_time_s(&self.profile.serial);
+        for block in data.chunks(PACED_BLOCK_BYTES) {
+            self.check()?;
+            self.wait_for_cts()?;
+            let started = self.clock.monotonic();
+            self.write_all(block, tracker)?;
+            #[allow(clippy::cast_precision_loss)]
+            let air = char_s * block.len() as f64;
+            let rest = started + air - self.clock.monotonic();
+            if rest > 0.0 && self.clock.sleep(rest, Some(self.token)) {
+                return Err(Stop::Cancelled);
+            }
+            self.drain_paced()?;
+        }
+        Ok(())
+    }
+
+    /// Like `drain`, but polled finely so small blocks keep close to the line rate.
+    fn drain_paced(&mut self) -> Result<(), Stop> {
+        let deadline = self.clock.monotonic() + ms(self.profile.serial.write_timeout_ms);
+        while self.transport.out_waiting() > 0 {
+            if self.clock.monotonic() >= deadline {
+                return Err(Stop::Failed(TransportError::new(
+                    ErrorKind::Timeout,
+                    "Ausgangspuffer wurde nicht geleert (Handshake blockiert?)",
+                    self.transport.name(),
+                )));
+            }
+            if self.clock.sleep(PACED_POLL_S, Some(self.token)) {
+                return Err(Stop::Cancelled);
+            }
+        }
+        Ok(())
+    }
+
+    /// Wait until the CNC gives CTS (transports without modem lines are not checked).
+    fn wait_for_cts(&mut self) -> Result<(), Stop> {
+        let status = self.transport.modem_status();
+        if status.cts != Some(false) {
+            return Ok(());
+        }
+        self.events.emit(Event::Modem(status));
+        let timeout = ms(self.profile.serial.write_timeout_ms);
+        let deadline = self.clock.monotonic() + timeout;
+        loop {
+            if self.clock.sleep(PACED_POLL_S, Some(self.token)) {
+                return Err(Stop::Cancelled);
+            }
+            let status = self.transport.modem_status();
+            if status.cts != Some(false) {
+                self.events.emit(Event::Modem(status));
+                return Ok(());
+            }
+            if self.clock.monotonic() >= deadline {
+                let mut err = TransportError::new(
+                    ErrorKind::HandshakeTimeout,
+                    format!("Keine Sendefreigabe (CTS) seit {timeout:.1} s"),
+                    self.transport.name(),
+                );
+                err.missing = vec!["CTS".to_string()];
+                return Err(Stop::Failed(err));
+            }
+        }
     }
 
     fn write_all(&mut self, block: &[u8], tracker: &mut ProgressTracker<'_>) -> Result<(), Stop> {
@@ -259,6 +340,19 @@ impl<'a> ProgramSender<'a> {
         }
         Ok(())
     }
+}
+
+/// Time of one character on the wire in seconds (start bit, data, parity, stop bits).
+pub fn char_time_s(serial: &crate::model::SerialSettings) -> f64 {
+    use crate::model::{Parity, StopBits};
+    let parity = if serial.parity == Parity::None { 0.0 } else { 1.0 };
+    let stop = match serial.stop_bits {
+        StopBits::One => 1.0,
+        StopBits::OnePointFive => 1.5,
+        StopBits::Two => 2.0,
+    };
+    let bits = 1.0 + f64::from(serial.data_bits) + parity + stop;
+    bits / f64::from(serial.baud_rate.max(1))
 }
 
 #[cfg(test)]
@@ -369,5 +463,52 @@ mod tests {
         let (result, _, _, clock) = run(&packets, SimulationConfig::default(), &CancelToken::new());
         assert_eq!(result.state, SendState::Completed);
         assert!(clock.monotonic() > 2.5);
+    }
+
+    fn run_paced(profile: &Profile, config: SimulationConfig) -> (SendResult, Vec<u8>, Vec<Event>, FakeClock) {
+        let clock = FakeClock::default();
+        let mut transport = SimulatedTransport::new(profile.serial.clone(), config, Arc::new(clock.clone()));
+        let payload = transform(PROGRAM, &profile.transfer, false).unwrap();
+        let mut events: Vec<Event> = Vec::new();
+        let token = CancelToken::new();
+        let mut sender = ProgramSender::new(&mut transport, profile, &clock, &token, &mut events);
+        sender.cts_paced = true;
+        let result = sender.send(&payload);
+        (result, transport.machine_received(), events, clock)
+    }
+
+    #[test]
+    fn paced_send_waits_for_cts_per_small_block() {
+        let mut p = profile("dialog11_7e1_none");
+        p.transfer.packet_size = 64;
+        let late = SimulationConfig { cts: false, cts_on_after_s: Some(3.0), ..SimulationConfig::default() };
+        let (result, received, events, clock) = run_paced(&p, late);
+        assert_eq!(result.state, SendState::Completed, "{:?}", result.error);
+        assert_eq!(received, PROGRAM);
+        let writes: Vec<usize> =
+            events.iter().filter_map(|e| if let Event::Traffic(t) = e { Some(t.data.len()) } else { None }).collect();
+        assert!(writes.iter().all(|n| *n <= PACED_BLOCK_BYTES), "{writes:?}");
+        // CTS 3 s after opening (the 1 s start delay runs meanwhile), 1 s end delay, and
+        // never faster than the wire (4800 baud 7E1).
+        let wire = PROGRAM.len() as f64 * char_time_s(&p.serial);
+        assert!(clock.monotonic() >= 3.0 + wire + 1.0 - 1e-6, "{}", clock.monotonic());
+    }
+
+    #[test]
+    fn paced_send_reports_missing_cts() {
+        let mut p = profile("dialog11_7e1_none");
+        p.serial.write_timeout_ms = 2000;
+        let (result, received, _, _) = run_paced(&p, SimulationConfig { cts: false, ..SimulationConfig::default() });
+        assert_eq!(result.state, SendState::Failed);
+        assert!(received.is_empty());
+        assert!(result.error.unwrap().title.contains("CTS"));
+    }
+
+    #[test]
+    fn char_time_counts_start_parity_and_stop_bits() {
+        let p = profile("dialog11_7e1_none");
+        assert!((char_time_s(&p.serial) - 10.0 / 4800.0).abs() < 1e-12);
+        let p = profile("dialog11_7n1_rtscts");
+        assert!((char_time_s(&p.serial) - 9.0 / 4800.0).abs() < 1e-12);
     }
 }

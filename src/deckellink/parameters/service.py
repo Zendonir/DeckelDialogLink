@@ -59,7 +59,8 @@ def parameter_transfer_settings(profile: Profile) -> TransferSettings:
 
 # Longest wait for CTS during a parameter write (the control stores the groups meanwhile).
 PARAMETER_CTS_WAIT_MS = 60_000
-# Block size of parameter writes (owner's KD7 tool sends 64 bytes at a time).
+# Packet size kept for parameter profiles; the plain write itself is CTS-paced in 4-byte
+# blocks (ProgramSender cts_paced).
 PARAMETER_BLOCK_BYTES = 64
 
 

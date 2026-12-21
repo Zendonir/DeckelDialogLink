@@ -238,3 +238,32 @@ def test_zero_write_stall_detected(fast_profile: Profile, clock: FakeClock) -> N
     result = ProgramSender(transport, fast_profile, clock=clock).send(payload(fast_profile))
     assert result.state is SendState.FAILED
     assert result.error is not None and "Zeitüberschreitung" in result.error.title
+
+
+def _paced(profile: Profile, config: SimulationConfig, clock: FakeClock) -> tuple[ProgramSender, SimulatedTransport]:
+    transport = SimulatedTransport(profile.serial, config, clock)
+    return ProgramSender(transport, profile, clock=clock, cts_paced=True), transport
+
+
+def test_paced_send_waits_for_cts_per_small_block(profile_b: Profile, clock: FakeClock) -> None:
+    profile = replace(profile_b, transfer=replace(profile_b.transfer, start_delay_ms=0, end_delay_ms=0))
+    traffic: list[TrafficEvent] = []
+    transport = SimulatedTransport(profile.serial, SimulationConfig(cts=False, cts_on_after_s=2.0), clock)
+    callbacks = SendCallbacks(on_traffic=traffic.append)
+    sender = ProgramSender(transport, profile, clock=clock, callbacks=callbacks, cts_paced=True)
+    data = payload(profile)
+    result = sender.send(data)
+    assert result.state is SendState.COMPLETED
+    assert transport.machine_received == data.data
+    assert all(len(e.data) <= 4 for e in traffic)
+    # never faster than the wire (4800 baud 7E1, 10 bits per character)
+    assert result.duration_s >= 2.0 + len(data.data) * 10 / 4800 - 1e-6
+
+
+def test_paced_send_reports_missing_cts(profile_b: Profile, clock: FakeClock) -> None:
+    profile = replace(profile_b, serial=replace(profile_b.serial, write_timeout_ms=2000))
+    sender, transport = _paced(profile, SimulationConfig(cts=False), clock)
+    result = sender.send(payload(profile))
+    assert result.state is SendState.FAILED
+    assert transport.machine_received == b""
+    assert result.error is not None and "CTS" in result.error.title
